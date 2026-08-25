@@ -1,0 +1,28 @@
+.part {
+    mergin: 10px;
+}
+
+mat-card-content {
+    display: flex;
+    flex-flow: column nowrap;
+    justify-content: center;
+    align-items: center;
+}
+
+@media print {
+    mat-card-actions {
+        display: none;
+    }
+
+    mat-card-title {
+        font-size: small;
+    }
+    .class {
+        font-size: x-small !important;
+    }
+
+    .part {
+        font-size: x-small;
+        align-self: flex-start;
+    }
+}

@@ -1,0 +1,39 @@
+<div class="container">
+    <div class="header">
+        <div class="title">{{ config.title | translate }}</div>
+        <div class="crud-buttons">
+            <ng-container
+                *ngIf="config.extraButtons && config.extraButtons.length > 0"
+            >
+                <button
+                    *ngFor="let btnItem of config.extraButtons"
+                    mat-flat-button
+                    color="primary"
+                    class="create-button"
+                    (click)="btnItem.action()"
+                >
+                    {{ btnItem.title ?? "" | translate }}
+                    <mat-icon>{{ btnItem.icon }}</mat-icon>
+                </button>
+            </ng-container>
+            <button
+                mat-flat-button
+                color="primary"
+                class="create-button"
+                (click)="config.onCreate()"
+            >
+                {{ "CREATE" | translate }}
+            </button>
+
+            
+        </div>
+    </div>
+
+    <app-table
+        [columns]="config.columns"
+        [requestFunction]="config.requestFunction"
+        [filters]="config.filters"
+        [controls]="config.tableControls"
+    >
+    </app-table>
+</div>

@@ -1,0 +1,164 @@
+<mat-form-field *ngIf="field.type == 'STRING' || field.type == 'PASSWORD'">
+    <mat-label>{{ field.title | translate }}</mat-label>
+    <input
+        matInput
+        [formControl]="control"
+        [type]="field.type == 'PASSWORD' ? 'password' : 'string'"
+    />
+</mat-form-field>
+
+<mat-form-field *ngIf="field.type == 'LONG_STRING'">
+    <mat-label>{{ field.title | translate }}</mat-label>
+    <textarea
+        matInput
+        [formControl]="control"
+        cdkTextareaAutosize
+        #autosize="cdkTextareaAutosize"
+    ></textarea>
+</mat-form-field>
+
+<mat-form-field *ngIf="field.type == 'NUMBER'">
+    <mat-label>{{ field.title | translate }}</mat-label>
+    <input matInput type="number" [formControl]="control" />
+</mat-form-field>
+
+<mat-form-field *ngIf="field.type == 'SELECT'">
+    <mat-label>{{ field.title | translate }}</mat-label>
+    <mat-select [formControl]="control">
+        <mat-option
+            *ngFor="let option of field.options"
+            [value]="option.value"
+            >{{ option.title | translate }}</mat-option
+        >
+    </mat-select>
+</mat-form-field>
+
+<mat-form-field *ngIf="field.type == 'MULTI_SELECT'">
+    <mat-label>{{ field.title | translate }}</mat-label>
+    <mat-select [formControl]="control" multiple>
+        <mat-option
+            *ngFor="let option of field.options"
+            [value]="option.value"
+            >{{ option.title | translate }}</mat-option
+        >
+    </mat-select>
+</mat-form-field>
+
+<div *ngIf="field.type == 'ARRAY'" class="array-field">
+    <div class="header">
+        {{ field.title | translate }}
+        <button mat-icon-button (click)="addToArray()" type="button">
+            <mat-icon class="material-symbols-outlined" fontIcon="add"
+                >add</mat-icon
+            >
+        </button>
+    </div>
+    <div class="fields">
+        <div
+            class="field"
+            *ngFor="let c of getArrayControls(control); let i = index"
+        >
+            <button mat-icon-button (click)="removeFromArray(i)" type="button">
+                <mat-icon class="material-symbols-outlined" fontIcon="delete"
+                    >delete</mat-icon
+                >
+            </button>
+            <app-form-field
+                [field]="field.field"
+                [control]="c"
+                align="horizantial"
+            ></app-form-field>
+        </div>
+    </div>
+</div>
+
+<div *ngIf="field.type == 'GROUP'" class="group-field">
+    <mat-card class="example-card" *ngIf="field.card">
+        <mat-card-content>
+            <app-form
+                [form]="getFieldForm(field)"
+                [formGroup]="getGroupControl(control)"
+                [align]="field.align ?? 'vertical'"
+            ></app-form>
+        </mat-card-content>
+    </mat-card>
+    <app-form
+        *ngIf="!field.card"
+        [form]="getFieldForm(field)"
+        [formGroup]="getGroupControl(control)"
+        [align]="field.align ?? 'vertical'"
+    ></app-form>
+</div>
+
+<div
+    class="async-select-field"
+    *ngIf="field.type == 'ASYNC_SELECT' || field.type == 'ASYNC_MULTI_SELECT'"
+>
+    <button
+        mat-raised-button
+        color="primary"
+        (click)="onAsyncSelectClick()"
+        type="button"
+    >
+        {{ field.title | translate }}
+        <span *ngIf="getSelectionText()"> ({{ getSelectionText() }}) </span>
+    </button>
+    <!-- <span>{{ getSelectionText() }}</span> -->
+</div>
+
+<mat-form-field class="example-form-field" *ngIf="field.type == 'DATE'">
+    <mat-label>{{ field.title | translate }} </mat-label>
+    <input matInput [matDatepicker]="datepicker" [formControl]="control" />
+    <mat-datepicker-toggle
+        matIconSuffix
+        [for]="datepicker"
+    ></mat-datepicker-toggle>
+    <mat-datepicker #datepicker>
+        <mat-datepicker-actions>
+            <button mat-button matDatepickerCancel>Cancel</button>
+            <button mat-raised-button color="primary" matDatepickerApply>
+                {{ "Apply" | translate }}
+            </button>
+        </mat-datepicker-actions>
+    </mat-datepicker>
+</mat-form-field>
+
+<mat-form-field *ngIf="field.type == 'DATERANGE'">
+    <mat-label>{{ "ENTER_DATERANGE" | translate }}</mat-label>
+    <mat-date-range-input
+        [formGroup]="getGroupControl(control)"
+        [rangePicker]="picker"
+    >
+        <input matStartDate formControlName="start" placeholder="Start date" />
+        <input matEndDate formControlName="end" placeholder="End date" />
+    </mat-date-range-input>
+    <!-- <mat-hint>MM/DD/YYYY – MM/DD/YYYY</mat-hint> -->
+    <mat-datepicker-toggle matIconSuffix [for]="picker"></mat-datepicker-toggle>
+    <mat-date-range-picker #picker></mat-date-range-picker>
+</mat-form-field>
+
+<mat-checkbox [formControl]="control" *ngIf="field.type == 'CHECKBOX'">
+    {{ field.title | translate }}
+</mat-checkbox>
+
+<mat-card class="example-card" *ngIf="field.type == 'TEXT_FILE'">
+    <mat-card-content class="file-input-container">
+        <input
+            type="file"
+            [id]="textfileId"
+            class="file-input"
+            (change)="onChangeFile($event)"
+        />
+        <label
+            [for]="textfileId"
+            (drop)="onDropFile($event)"
+            (dragover)="dragOverFileHandler($event)"
+            class="file-label"
+        >
+            <mat-icon class="material-symbols-outlined" fontIcon="upload"
+                >upload</mat-icon
+            >
+            <div>{{ textFileName ?? ("CHOOSE_FILE" | translate) }}</div>
+        </label>
+    </mat-card-content>
+</mat-card>

@@ -1,0 +1,68 @@
+/* Structure */
+.container {
+    position: relative;
+    display: flex;
+    flex-flow: column nowrap;
+    height: 100%;
+    justify-content: space-between;
+    .example-loading-shade {
+        position: absolute;
+        top: 0;
+        left: 0;
+        bottom: 56px;
+        right: 0;
+        background: rgba(0, 0, 0, 0.15);
+        z-index: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .example-rate-limit-reached {
+        max-width: 360px;
+        text-align: center;
+    }
+
+    .filters-container {
+        display: flex;
+        flex-flow: row wrap;
+        align-items: center;
+        /* .field { */
+        /*     margin: 0 10px; */
+        /* } */
+    }
+
+    .table-container {
+        height: 100%;
+        position: relative;
+        overflow: auto;
+        table {
+            width: 100%;
+            td {
+                min-width: max-content;
+                text-wrap: nowrap;
+                &.control {
+                    width: 0px;
+                }
+            }
+        }
+    }
+    mat-paginator {
+        position: relative;
+    }
+}
+
+/* Column Widths */
+.mat-column-number,
+.mat-column-state {
+    max-width: 64px;
+}
+
+.mat-column-created {
+    max-width: 124px;
+}
+
+.selected {
+    background: #3f51b5;
+    color: white;
+}

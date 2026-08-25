@@ -1,0 +1,50 @@
+<mat-sidenav-container class="sidenav-container" *ngIf="!isAuth()">
+    <mat-sidenav
+        #drawer
+        class="sidenav"
+        fixedInViewport
+        [attr.role]="(isHandset$ | async) ? 'dialog' : 'navigation'"
+        [mode]="(isHandset$ | async) ? 'over' : 'side'"
+        [opened]="(isHandset$ | async) === false"
+    >
+        <mat-toolbar>{{ "MENU" | translate }}</mat-toolbar>
+        <mat-nav-list>
+            <a
+                *ngFor="let item of menuItems"
+                mat-list-item
+                [routerLink]="'/' + item.path"
+            >
+                {{ item.title | translate }}
+            </a>
+        </mat-nav-list>
+    </mat-sidenav>
+    <mat-sidenav-content>
+        <mat-toolbar color="primary">
+            @if (isHandset$ | async) {
+                <button
+                    class="sidnav-button"
+                    type="button"
+                    aria-label="Toggle sidenav"
+                    mat-icon-button
+                    (click)="drawer.toggle()"
+                >
+                    <mat-icon aria-label="Side nav toggle icon">menu</mat-icon>
+                </button>
+            }
+            <div class="title">{{ title | translate }}</div>
+            <div class="logout-btn" (click)="logOut()">
+                <span>{{ "LOGOUT" | translate }}</span>
+                <button mat-icon-button>
+                    <mat-icon class="material-symbols-outlined"
+                        >logout</mat-icon
+                    >
+                </button>
+            </div>
+        </mat-toolbar>
+        <div class="page-container">
+            <router-outlet />
+        </div>
+    </mat-sidenav-content>
+</mat-sidenav-container>
+
+<router-outlet *ngIf="isAuth()" />

@@ -1,0 +1,65 @@
+mat-form-field {
+    width: 100%;
+}
+
+.array-field {
+    .header {
+        width: 100%;
+        display: flex;
+        flex-flow: row nowrap;
+        justify-content: space-between;
+        align-items: center;
+    }
+    .fields {
+        display: flex;
+        flex-flow: row nowrap;
+        overflow-x: auto;
+        max-width: 100%;
+        .field {
+            padding: 10px;
+        }
+    }
+}
+
+.async-select-field {
+    display: flex;
+    flex-flow: row nowrap;
+    justify-content: space-between;
+    align-items: center;
+    width: 100%;
+    margin: 25px 0;
+}
+
+.file-input {
+    display: none;
+}
+
+.file-input-container {
+    padding-top: 50px !important;
+    padding-bottom: 50px !important;
+    padding-left: 50px !important;
+    padding-right: 50px !important;
+}
+
+.file-label {
+    border: dashed 6px black;
+    opacity: 0.3;
+    border-style: dashed;
+    padding: 106px 194px;
+    // font-size: large;
+    display: flex;
+    flex-flow: column nowrap;
+    justify-content: center;
+    align-items: center;
+    font-size: xx-large;
+    &:hover {
+        opacity: 0.5;
+    }
+    mat-icon {
+        transform: scale(2);
+    }
+}
+
+/* .group-field { */
+/*     display: flex; */
+/* } */

@@ -1,0 +1,38 @@
+import { HttpClient, HttpParams } from "@angular/common/http";
+import { Injectable } from "@angular/core";
+import { TableColumn } from "../../models/table-request.model";
+import { MatDialog } from "@angular/material/dialog";
+import { ENV } from "../../environments/environment";
+import { Observable } from "rxjs";
+import { BuildHttpParams, ObjectToHttpParams } from "../../utils/http.utils";
+
+@Injectable({ providedIn: "root" })
+export class UsersService {
+    constructor(private _httpClient: HttpClient) {}
+
+    readOne(id: number): Observable<any> {
+        return this._httpClient.get(`${ENV.BASE_URL}/users/${id}`);
+    }
+
+    read(page: number, filterObject: any): Observable<any> {
+        return this._httpClient.get(`${ENV.BASE_URL}/users`, {
+            params: ObjectToHttpParams({
+                ...filterObject,
+                skip: page * 15,
+                limit: 15,
+            }),
+        });
+    }
+
+    create(data: any): Observable<any> {
+        return this._httpClient.post(`${ENV.BASE_URL}/users`, data);
+    }
+
+    update(id: number, data: any): Observable<any> {
+        return this._httpClient.put(`${ENV.BASE_URL}/users/${id}`, data);
+    }
+
+    delete(id: number): Observable<any> {
+        return this._httpClient.delete(`${ENV.BASE_URL}/users/${id}`);
+    }
+}

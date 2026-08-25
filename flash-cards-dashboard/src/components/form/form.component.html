@@ -1,0 +1,18 @@
+<form
+    [formGroup]="formGroup"
+    [style.flexDirection]="align == 'vertical' ? 'column' : 'row'"
+    class="form"
+>
+    <ng-container *ngFor="let fieldKey of getFromFieldsKeys()">
+        <app-form-field
+            class="field"
+            [field]="form[fieldKey]"
+            [style.margin]="align == 'vertical' ? '' : '0 10px'"
+            [control]="getFormControl(fieldKey)"
+            *ngIf="
+                !form[fieldKey]?.condition ||
+                form[fieldKey]?.condition(formGroup.value)
+            "
+        ></app-form-field>
+    </ng-container>
+</form>

@@ -1,0 +1,12 @@
+mat-card {
+    display: flex;
+    flex-flow: column nowrap;
+    width: 600px;
+    padding: 40px 25px;
+    max-height: 80vh;
+    overflow-y: auto;
+    mat-card-content {
+        display: flex;
+        flex-flow: column nowrap;
+    }
+}

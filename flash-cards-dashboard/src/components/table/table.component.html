@@ -1,0 +1,121 @@
+<div class="container">
+    <!-- @if (isLoadingResults || isRateLimitReached) { -->
+    <!--     <div class="example-loading-shade"> -->
+    <!--         @if (isLoadingResults) { -->
+    <!--             <mat-spinner></mat-spinner> -->
+    <!--         } -->
+    <!--         @if (isRateLimitReached) { -->
+    <!--             <div class="example-rate-limit-reached"> -->
+    <!--                 GitHub's API rate limit has been reached. It will be reset -->
+    <!--                 in one minute. -->
+    <!--             </div> -->
+    <!--         } -->
+    <!--     </div> -->
+    <!-- } -->
+    <div class="filters-container" [formGroup]="filterFormGroup">
+        <app-form-field
+            class="field"
+            *ngFor="let filterKey of getFiltersKeys()"
+            [field]="filters[filterKey]"
+            [control]="getFormControl(filterKey)"
+        >
+        </app-form-field>
+    </div>
+
+    <div class="table-container mat-elevation-z8">
+        <table
+            mat-table
+            [dataSource]="data"
+            matSort
+            matSortActive="created"
+            matSortDisableClear
+            matSortDirection="desc"
+        >
+            <!-- Columns -->
+            <ng-container
+                *ngFor="let column of columns"
+                [matColumnDef]="column.key"
+            >
+                <th
+                    mat-header-cell
+                    *matHeaderCellDef
+                    mat-sort-header
+                    disableClear
+                >
+                    {{ column.title | translate }}
+                </th>
+                <td
+                    mat-cell
+                    *matCellDef="let row"
+                    [ngClass]="column.type == 'BOOLEAN' ? 'boolean' : ''"
+                >
+                    <ng-container *ngIf="column.type == 'STRING'">
+                        {{ getColumnValue(row, column.key, column.factory) }}
+                    </ng-container>
+                    <ng-container *ngIf="column.type == 'BOOLEAN'">
+                        {{
+                            getColumnValue(row, column.key, column.factory)
+                                ? "✔"
+                                : "X"
+                        }}
+                    </ng-container>
+                    <ng-container *ngIf="column.type == 'TRANSLATED'">
+                        {{
+                            getColumnValue(row, column.key, column.factory)
+                                | translate
+                        }}
+                    </ng-container>
+                    <ng-container *ngIf="column.type == 'DATE'">
+                        {{
+                            getColumnValue(row, column.key, column.factory)
+                                | date: "dd/MM/yyyy"
+                        }}
+                    </ng-container>
+                </td>
+            </ng-container>
+
+            <!-- Controls -->
+            <ng-container
+                matColumnDef="controlbuttons"
+                sticky
+                *ngIf="controls?.length"
+            >
+                <th mat-header-cell *matHeaderCellDef></th>
+                <td mat-cell *matCellDef="let row" class="control">
+                    <button
+                        mat-icon-button
+                        *ngFor="let control of controls"
+                        (click)="control.action(row)"
+                    >
+                        <mat-icon
+                            class="material-symbols-outlined"
+                            [fontIcon]="control.icon"
+                            >{{ control.icon }}</mat-icon
+                        >
+                    </button>
+                </td>
+            </ng-container>
+
+            <tr
+                mat-header-row
+                *matHeaderRowDef="columnsTitles; sticky: true"
+            ></tr>
+            <tr
+                mat-row
+                *matRowDef="let row; columns: columnsTitles"
+                [ngClass]="{ selected: checkSelection(row) }"
+                (click)="onClickRow(row)"
+            ></tr>
+        </table>
+    </div>
+
+    <mat-paginator
+        [length]="resultsLength"
+        [pageSize]="15"
+        aria-label="Select page"
+    ></mat-paginator>
+</div>
+<div class="buttons" *ngIf="select && multiple">
+    <button mat-button (click)="onSubmit()">Select</button>
+    <button mat-button (click)="onCancel()">Cancel</button>
+</div>

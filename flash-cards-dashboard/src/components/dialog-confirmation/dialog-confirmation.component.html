@@ -1,0 +1,25 @@
+<div class="container">
+    <h2 mat-dialog-title>{{ data.title | translate }}</h2>
+
+    <mat-dialog-content>
+        <div>
+            {{ data.description | translate }}
+        </div>
+        <mat-form-field *ngIf="data.verifyText" class="form-field">
+            <mat-label></mat-label>
+            <input matInput [(ngModel)]="inputText" />
+        </mat-form-field>
+    </mat-dialog-content>
+    <mat-dialog-actions>
+        <button
+            mat-button
+            mat-dialog-close
+            cdkFocusInitial
+            [disabled]="data.verifyText && inputText != data.verifyText"
+            (click)="onOk()"
+        >
+            {{ "CONFIRM" | translate }}
+        </button>
+        <button mat-button (click)="onNo()">{{ "CANCEL" | translate }}</button>
+    </mat-dialog-actions>
+</div>
