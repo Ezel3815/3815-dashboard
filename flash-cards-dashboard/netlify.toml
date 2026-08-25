@@ -1,4 +1,7 @@
 [build]
   base = "flash-cards-dashboard"
   command = "npm run build"
-  publish = "flash-cards-dashboard/dist/student-system-frontend/browser"
+  publish = "dist/student-system-frontend/browser"
+
+[build.environment]
+  NODE_VERSION = "20"
