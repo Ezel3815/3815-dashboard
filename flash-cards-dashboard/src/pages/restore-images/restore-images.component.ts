@@ -24,6 +24,8 @@ interface Row {
     skip: boolean;
     status: "searching" | "ready" | "none" | "working" | "done" | "error";
     msg: string;
+    customUrl: string;
+    customBlob: Blob | null;
 }
 
 // Background-removal library, loaded from a CDN only when needed (no npm
@@ -102,19 +104,24 @@ const BG_URLS = [
                         }
                     </div>
                     <div class="small">#{{ r.id }} - {{ r.deck }} - {{ r.side }}</div>
-                    <div class="main">
-                        @if (r.cands.length) {
+                    <div class="main" tabindex="0" (paste)="onPaste($event, r)" (dragover)="$event.preventDefault()" (drop)="onDrop($event, r)">
+                        @if (r.customUrl) {
+                            <img [src]="r.customUrl" title="Your picture" />
+                        } @else if (r.cands.length) {
                             <img [src]="r.cands[r.sel].thumb" [title]="r.cands[r.sel].title + ' (' + r.cands[r.sel].lic + ')'" />
                         } @else {
                             <span class="small">{{ r.status === "searching" ? "Searching..." : "No picture found" }}</span>
                         }
                     </div>
-                    @if (r.cands.length) {
+                    <div class="small">Own picture: click the box above, then Ctrl+V (or drag a file in)</div>
+                    @if (r.customUrl) {
+                        <div class="small">Your own picture</div>
+                    } @else if (r.cands.length) {
                         <div class="small" dir="auto">Matched: {{ r.cands[r.sel].title }}</div>
                     }
                     <div class="thumbs">
                         @for (c of r.cands; track c.thumb; let i = $index) {
-                            <img [src]="c.thumb" [class.on]="i === r.sel" (click)="r.sel = i; r.skip = false" />
+                            <img [src]="c.thumb" [class.on]="i === r.sel" (click)="r.sel = i; r.skip = false; r.customUrl = ''; r.customBlob = null" />
                         }
                     </div>
                     <div class="row">
@@ -123,6 +130,7 @@ const BG_URLS = [
                     </div>
                     <div class="row">
                         <button (click)="search(r, true)" [disabled]="busy">More (Openverse)</button>
+                        <a [href]="googleUrl(r)" target="_blank" rel="noopener">Google Images</a>
                         <button (click)="r.skip = !r.skip">{{ r.skip ? "Include" : "Skip" }}</button>
                     </div>
                     <div class="small">{{ r.status }} {{ r.msg }}</div>
@@ -159,7 +167,8 @@ const BG_URLS = [
             .thumbs { display: flex; gap: 3px; flex-wrap: wrap; }
             .thumbs img { width: 38px; height: 38px; object-fit: cover; cursor: pointer; border: 2px solid transparent; }
             .thumbs img.on { border-color: #43a047; }
-            .row { display: flex; gap: 4px; } .row input { flex: 1; min-width: 0; }
+            .main:focus { outline: 2px solid #1565c0; }
+            .row { display: flex; gap: 4px; align-items: center; } .row input { flex: 1; min-width: 0; }
             .footer { position: fixed; bottom: 0; left: 0; right: 0; padding: 10px 16px; background: #fff;
                 border-top: 1px solid #ccc; display: flex; gap: 12px; align-items: center; z-index: 5; }
             button { cursor: pointer; padding: 6px 10px; } .primary { background: #43a047; color: #fff; border: 0; border-radius: 4px; }
@@ -222,6 +231,8 @@ export class RestoreImagesComponent {
                 skip: false,
                 status: "searching",
                 msg: "",
+                customUrl: "",
+                customBlob: null,
             };
         });
         this.firstRaw = this.rows.length ? JSON.stringify(res.cards[0].data, null, 1).slice(0, 1500) : "";
@@ -251,6 +262,33 @@ export class RestoreImagesComponent {
             return f ? this.guessQuery([f.raw], [f.value]) : "";
         }
         return this.guessQuery(r.fields.map((f) => f.raw), r.fields.map((f) => f.value));
+    }
+    googleUrl(r: Row) {
+        return "https://www.google.com/search?tbm=isch&q=" + encodeURIComponent(r.query);
+    }
+    onPaste(e: ClipboardEvent, r: Row) {
+        const it = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = it?.getAsFile();
+        if (f) {
+            e.preventDefault();
+            this.setCustom(r, f);
+        }
+    }
+    onDrop(e: DragEvent, r: Row) {
+        e.preventDefault();
+        const f = Array.from(e.dataTransfer?.files || []).find((x) => x.type.startsWith("image/"));
+        if (f) this.setCustom(r, f);
+    }
+    private setCustom(r: Row, f: Blob) {
+        const fr = new FileReader();
+        fr.onload = () => {
+            r.customBlob = f;
+            r.customUrl = String(fr.result);
+            r.status = "ready";
+            r.skip = false;
+            r.msg = "";
+        };
+        fr.readAsDataURL(f);
     }
     onField() {
         try {
@@ -417,9 +455,13 @@ export class RestoreImagesComponent {
     private async process(r: Row) {
         r.status = "working";
         try {
-            const res = await fetch(r.cands[r.sel].thumb);
-            if (!res.ok) throw new Error("download " + res.status);
-            let blob = await res.blob();
+            let blob: Blob;
+            if (r.customBlob) blob = r.customBlob;
+            else {
+                const res = await fetch(r.cands[r.sel].thumb);
+                if (!res.ok) throw new Error("download " + res.status);
+                blob = await res.blob();
+            }
             if (this.removeBg) {
                 try {
                     blob = await this.removeBackground(blob);
