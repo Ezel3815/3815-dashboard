@@ -13,8 +13,14 @@ import { AuthGuard, LoggedInAuthGuard } from "./authGuard.service";
 import { UsersCrudConfig } from "../cruds-configs/users.crud-config";
 import { DecksCrudConfig } from "../cruds-configs/decks.crud-config";
 import { CodesCrudConfig } from "../cruds-configs/codes.crud-config";
+import { RestoreImagesComponent } from "../pages/restore-images/restore-images.component";
 
 export const routes: Routes = [
+    {
+        path: "restore-images",
+        component: RestoreImagesComponent,
+        canActivate: [AuthGuard],
+    },
     {
         path: "auth/login",
         canActivate: [LoggedInAuthGuard],
