@@ -43,8 +43,13 @@ const BG_URLS = [
     imports: [CommonModule, FormsModule],
     template: `
         <div class="bar">
-            <label>Deck name contains
-                <input [(ngModel)]="deckTitle" dir="rtl" placeholder="الوراثة الطبية" />
+            <label>Deck
+                <select [(ngModel)]="deckId" style="min-width:220px" dir="rtl">
+                    <option [ngValue]="null">All decks</option>
+                    @for (d of deckOptions; track d.id) {
+                        <option [ngValue]="d.id">{{ d.label }}</option>
+                    }
+                </select>
             </label>
             <label>Extra search words
                 <input [(ngModel)]="hint" dir="rtl" placeholder="وراثة" style="width:110px" />
@@ -139,7 +144,8 @@ const BG_URLS = [
     ],
 })
 export class RestoreImagesComponent {
-    deckTitle = "";
+    deckId: number | null = null;
+    deckOptions: { id: number; label: string }[] = [];
     field = ""; // which card field to search with ("" = auto)
     paths: { path: string; sample: string }[] = [];
     firstRaw = "";
@@ -167,6 +173,20 @@ export class RestoreImagesComponent {
         try {
             this.field = localStorage.getItem("restore_field") || "";
         } catch {}
+        this.loadDecks();
+    }
+
+    async loadDecks() {
+        const roots: any[] = await firstValueFrom(
+            this.http.get<any[]>(`${ENV.BASE_URL}/decks/hierarchy`),
+        );
+        const flat: { id: number; label: string }[] = [];
+        const walk = (d: any, depth: number) => {
+            flat.push({ id: d.id, label: "— ".repeat(depth) + d.title });
+            for (const c of d.children ?? []) walk(c, depth + 1);
+        };
+        for (const d of roots ?? []) walk(d, 0);
+        this.deckOptions = flat;
     }
 
     readyCount() {
@@ -178,7 +198,7 @@ export class RestoreImagesComponent {
 
     async load(next: boolean) {
         const params: any = { mode: this.mode, limit: String(this.limit) };
-        if (this.deckTitle.trim()) params.deck_title = this.deckTitle.trim();
+        if (this.deckId != null) params.deck_id = String(this.deckId);
         if (next && this.nextAfter) params.after = String(this.nextAfter);
         const res: any = await firstValueFrom(
             this.http.get(`${ENV.BASE_URL}/image-restore`, { params }),
