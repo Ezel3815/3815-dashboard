@@ -42,6 +42,9 @@ const BG_URLS = [
             <label>Deck name contains
                 <input [(ngModel)]="deckTitle" dir="rtl" placeholder="الوراثة الطبية" />
             </label>
+            <label>Extra search words
+                <input [(ngModel)]="hint" dir="rtl" placeholder="وراثة" style="width:110px" />
+            </label>
             <label>Cards
                 <select [(ngModel)]="mode">
                     <option value="broken">Lost old picture</option>
@@ -86,6 +89,9 @@ const BG_URLS = [
                             <span class="small">{{ r.status === "searching" ? "Searching..." : "No picture found" }}</span>
                         }
                     </div>
+                    @if (r.cands.length) {
+                        <div class="small" dir="auto">Matched: {{ r.cands[r.sel].title }}</div>
+                    }
                     <div class="thumbs">
                         @for (c of r.cands; track c.thumb; let i = $index) {
                             <img [src]="c.thumb" [class.on]="i === r.sel" (click)="r.sel = i; r.skip = false" />
@@ -141,6 +147,7 @@ const BG_URLS = [
 })
 export class RestoreImagesComponent {
     deckTitle = "";
+    hint = ""; // extra words added to every search, e.g. وراثة
     mode: "broken" | "missing" = "broken";
     defaultSide: "front" | "back" = "back";
     limit = 10; // start small; raise to 50 after the test
@@ -239,27 +246,46 @@ export class RestoreImagesComponent {
     }
     private readonly IMG = "&prop=imageinfo&iiprop=url|mime|extmetadata&iiurlwidth=600&iiextmetadatafilter=LicenseShortName";
 
-    // Arabic term -> Wikidata item -> its main photo + English label.
-    private async wikidata(q: string): Promise<{ cands: Cand[]; en: string }> {
-        const s = await this.getJson(
-            `https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&origin=*&type=item&limit=5&language=ar&uselang=ar&search=${encodeURIComponent(q)}`,
-        );
-        const ids: string[] = (s.search || []).map((x: any) => x.id);
-        if (!ids.length) return { cands: [], en: "" };
-        const e = await this.getJson(
-            `https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&origin=*&props=claims|labels&languages=en&ids=${ids.join("|")}`,
-        );
-        const files: string[] = [];
-        for (const id of ids) {
-            const f = e.entities?.[id]?.claims?.P18?.[0]?.mainsnak?.datavalue?.value;
-            if (f) files.push("File:" + f);
-        }
-        const en: string = e.entities?.[ids[0]]?.labels?.en?.value || "";
-        if (!files.length) return { cands: [], en };
+    // Arabic Wikipedia full-text search -> lead photo of each matching article,
+    // plus the English article title (used for a cleaner Commons search).
+    private async wiki(q: string): Promise<{ cands: Cand[]; en: string }> {
+        const term = (q + " " + this.hint).trim();
         const j = await this.getJson(
-            `https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&titles=${encodeURIComponent(files.join("|"))}${this.IMG}`,
+            `https://ar.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=0&gsrlimit=6&gsrsearch=${encodeURIComponent(term)}&prop=pageimages|langlinks&piprop=thumbnail&pithumbsize=600&lllang=en&lllimit=50`,
         );
-        return { cands: this.fromPages(j?.query?.pages), en };
+        const pages: any[] = Object.values(j?.query?.pages || {}).sort(
+            (a: any, b: any) => (a.index ?? 0) - (b.index ?? 0),
+        );
+        const cands: Cand[] = [];
+        const enTitles: string[] = [];
+        for (const p of pages) {
+            const l = p.langlinks?.[0];
+            const en = l ? l["*"] || l.title : "";
+            if (en) enTitles.push(en);
+            if (p.thumbnail?.source)
+                cands.push({
+                    thumb: p.thumbnail.source,
+                    title: p.title,
+                    src: "https://ar.wikipedia.org/wiki/" + encodeURIComponent(p.title),
+                    lic: "Wikipedia",
+                });
+        }
+        if (enTitles.length) {
+            try {
+                const e = await this.getJson(
+                    `https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&redirects=1&prop=pageimages&piprop=thumbnail&pithumbsize=600&titles=${encodeURIComponent(enTitles.slice(0, 4).join("|"))}`,
+                );
+                for (const p of Object.values(e?.query?.pages || {}) as any[])
+                    if (p.thumbnail?.source && !cands.some((c) => c.thumb === p.thumbnail.source))
+                        cands.push({
+                            thumb: p.thumbnail.source,
+                            title: p.title + " (en)",
+                            src: "https://en.wikipedia.org/wiki/" + encodeURIComponent(p.title),
+                            lic: "Wikipedia",
+                        });
+            } catch {}
+        }
+        return { cands, en: enTitles[0] || "" };
     }
     private async commonsSearch(q: string): Promise<Cand[]> {
         const j = await this.getJson(
@@ -290,13 +316,15 @@ export class RestoreImagesComponent {
         let found: Cand[] = [];
         if (!more) {
             try {
-                const w = await this.wikidata(r.query);
+                const w = await this.wiki(r.query);
                 found = w.cands;
                 r.en = w.en;
             } catch {}
-            try {
-                found = found.concat(await this.commonsSearch(r.en || r.query));
-            } catch {}
+            if (found.length < 4 && r.en) {
+                try {
+                    found = found.concat(await this.commonsSearch(r.en));
+                } catch {}
+            }
             r.cands = [];
             r.sel = 0;
         } else {
