@@ -1,3 +1,4 @@
+
 import { Component, HostListener } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
@@ -98,6 +99,51 @@ const BG_URLS = [
                 <pre dir="ltr" class="small">{{ firstRaw }}</pre>
             </details>
         }
+        <div class="grid">
+            @for (r of rows; track r.id) {
+                <div class="card" (mouseenter)="activeId = r.id" (click)="activeId = r.id" [class.skip]="r.skip" [class.done]="r.status === 'done'" [class.err]="r.status === 'error'">
+                    <div class="flds" dir="auto">
+                        @for (f of r.fields; track f.path) {
+                            <div [class.used]="f.path === field"><b>{{ f.path }}:</b> {{ f.value }}</div>
+                        }
+                    </div>
+                    <div class="small">#{{ r.id }} - {{ r.deck }} - {{ r.side }}</div>
+                    <div class="main" tabindex="0" (paste)="onPaste($event, r)" (dragover)="$event.preventDefault()" (drop)="onDrop($event, r)">
+                        @if (r.customUrl) {
+                            <img [src]="r.customUrl" title="Your picture" />
+                        } @else if (r.cands.length) {
+                            <img [src]="r.cands[r.sel].thumb" [title]="r.cands[r.sel].title + ' (' + r.cands[r.sel].lic + ')'" />
+                        } @else {
+                            <span class="small">{{ r.status === "searching" ? "Searching..." : "No picture found" }}</span>
+                        }
+                    </div>
+                    <div class="small">Own picture: point at this card and press Ctrl+V, or choose a saved file:</div>
+                    <input type="file" accept="image/*" class="small" (change)="onFile($event, r)" />
+                    @if (r.customUrl) {
+                        <div class="small">Your own picture</div>
+                    } @else if (r.cands.length) {
+                        <div class="small" dir="auto">Matched: {{ r.cands[r.sel].title }}</div>
+                    }
+                    <div class="thumbs">
+                        @for (c of r.cands; track c.thumb; let i = $index) {
+                            <img [src]="c.thumb" [class.on]="i === r.sel" (click)="r.sel = i; r.skip = false; r.customUrl = ''; r.customBlob = null; r.status = 'ready'" />
+                        }
+                    </div>
+                    <div class="row">
+                        <input [(ngModel)]="r.query" dir="rtl" (keyup.enter)="search(r, false)" />
+                        <button (click)="search(r, false)" [disabled]="busy">Search</button>
+                    </div>
+                    <div class="row">
+                        <button (click)="search(r, true)" [disabled]="busy">More (Openverse)</button>
+                        <a [href]="googleUrl(r)" target="_blank" rel="noopener">Google Images</a>
+                        <button (click)="r.skip = !r.skip">{{ r.skip ? "Include" : "Skip" }}</button>
+                    </div>
+                    <label class="small"><input type="checkbox" [(ngModel)]="r.bg" /> Remove background (this card)</label>
+                    <div class="small" [class.ok]="r.status === 'done'">{{ r.status === "done" ? "✓ Saved" : r.status }} {{ r.msg }}</div>
+                </div>
+            }
+        </div>
+
         @if (bgErrors.length) {
             <p class="warn">Background removal problem: {{ bgErrors.join(" || ") }}</p>
         }
