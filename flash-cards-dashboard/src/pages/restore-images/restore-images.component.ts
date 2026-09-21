@@ -25,6 +25,7 @@ interface Row {
     status: "searching" | "ready" | "none" | "working" | "done" | "error";
     msg: string;
     customUrl: string;
+    bg: boolean;
     customBlob: Blob | null;
 }
 
@@ -32,6 +33,7 @@ interface Row {
 // install). Tries the newer build first, then an older one known to work.
 const BG_URLS = [
     "https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.5.8/dist/index.mjs",
+    "https://esm.sh/@imgly/background-removal@1.5.8",
     "https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.0.0/dist/index.mjs",
 ];
 
@@ -64,7 +66,7 @@ const BG_URLS = [
             <label>Per page
                 <input type="number" [(ngModel)]="limit" min="1" max="100" style="width:60px" />
             </label>
-            <label class="chk"><input type="checkbox" [(ngModel)]="removeBg" /> Remove background</label>
+            <label class="chk"><input type="checkbox" [(ngModel)]="removeBg" (ngModelChange)="setAllBg()" /> Remove background (all cards)</label>
             <button (click)="load(false)" [disabled]="busy">Load cards</button>
         </div>
 
@@ -91,57 +93,12 @@ const BG_URLS = [
                 <pre dir="ltr" class="small">{{ firstRaw }}</pre>
             </details>
         }
-        @if (bgWarn) {
-            <p class="warn">Background removal could not load - originals are saved as they are.</p>
+        @if (bgErrors.length) {
+            <p class="warn">Background removal problem: {{ bgErrors.join(" || ") }}</p>
         }
-
-        @if (rows.length) {
-            <div class="actions top"><ng-container *ngTemplateOutlet="actionsTpl" /></div>
+        @if (summary) {
+            <p class="info"><b>{{ summary }}</b></p>
         }
-        <div class="grid">
-            @for (r of rows; track r.id) {
-                <div class="card" (mouseenter)="activeId = r.id" (click)="activeId = r.id" [class.skip]="r.skip" [class.done]="r.status === 'done'" [class.err]="r.status === 'error'">
-                    <div class="flds" dir="auto">
-                        @for (f of r.fields; track f.path) {
-                            <div [class.used]="f.path === field"><b>{{ f.path }}:</b> {{ f.value }}</div>
-                        }
-                    </div>
-                    <div class="small">#{{ r.id }} - {{ r.deck }} - {{ r.side }}</div>
-                    <div class="main" tabindex="0" (paste)="onPaste($event, r)" (dragover)="$event.preventDefault()" (drop)="onDrop($event, r)">
-                        @if (r.customUrl) {
-                            <img [src]="r.customUrl" title="Your picture" />
-                        } @else if (r.cands.length) {
-                            <img [src]="r.cands[r.sel].thumb" [title]="r.cands[r.sel].title + ' (' + r.cands[r.sel].lic + ')'" />
-                        } @else {
-                            <span class="small">{{ r.status === "searching" ? "Searching..." : "No picture found" }}</span>
-                        }
-                    </div>
-                    <div class="small">Own picture: point at this card and press Ctrl+V, or choose a saved file:</div>
-                    <input type="file" accept="image/*" class="small" (change)="onFile($event, r)" />
-                    @if (r.customUrl) {
-                        <div class="small">Your own picture</div>
-                    } @else if (r.cands.length) {
-                        <div class="small" dir="auto">Matched: {{ r.cands[r.sel].title }}</div>
-                    }
-                    <div class="thumbs">
-                        @for (c of r.cands; track c.thumb; let i = $index) {
-                            <img [src]="c.thumb" [class.on]="i === r.sel" (click)="r.sel = i; r.skip = false; r.customUrl = ''; r.customBlob = null" />
-                        }
-                    </div>
-                    <div class="row">
-                        <input [(ngModel)]="r.query" dir="rtl" (keyup.enter)="search(r, false)" />
-                        <button (click)="search(r, false)" [disabled]="busy">Search</button>
-                    </div>
-                    <div class="row">
-                        <button (click)="search(r, true)" [disabled]="busy">More (Openverse)</button>
-                        <a [href]="googleUrl(r)" target="_blank" rel="noopener">Google Images</a>
-                        <button (click)="r.skip = !r.skip">{{ r.skip ? "Include" : "Skip" }}</button>
-                    </div>
-                    <div class="small">{{ r.status }} {{ r.msg }}</div>
-                </div>
-            }
-        </div>
-
         @if (rows.length) {
             <div class="actions"><ng-container *ngTemplateOutlet="actionsTpl" /></div>
         }
@@ -163,6 +120,7 @@ const BG_URLS = [
             .card { border: 3px solid #43a047; border-radius: 8px; padding: 6px; display: flex; flex-direction: column; gap: 4px; background: #fff; }
             .card.skip { border-color: #bbb; opacity: 0.6; }
             .card.done { border-color: #1565c0; } .card.err { border-color: #c62828; }
+            .ok { color: #2e7d32; font-weight: 700; }
             .flds { font-size: 13px; min-height: 22px; max-height: 96px; overflow: auto; }
             .flds .used { background: #e8f5e9; font-weight: 600; }
             .small { font-size: 11px; color: #666; }
@@ -195,7 +153,8 @@ export class RestoreImagesComponent {
     total: number | null = null;
     nextAfter: number | null = null;
     busy = false;
-    bgWarn = false;
+    bgErrors: string[] = [];
+    summary = "";
     doneCount = 0;
     todoCount = 0;
     private bgMods: any[] = [];
@@ -211,7 +170,10 @@ export class RestoreImagesComponent {
     }
 
     readyCount() {
-        return this.rows.filter((r) => !r.skip && r.status === "ready").length;
+        return this.rows.filter((r) => !r.skip && (r.status === "ready" || r.status === "error")).length;
+    }
+    setAllBg() {
+        for (const r of this.rows) r.bg = this.removeBg;
     }
 
     async load(next: boolean) {
@@ -239,6 +201,7 @@ export class RestoreImagesComponent {
                 msg: "",
                 customUrl: "",
                 customBlob: null,
+                bg: this.removeBg,
             };
         });
         this.firstRaw = this.rows.length ? JSON.stringify(res.cards[0].data, null, 1).slice(0, 1500) : "";
@@ -458,19 +421,24 @@ export class RestoreImagesComponent {
 
     // ---------- approve: download -> remove background -> resize -> upload ----------
     async approve() {
-        const todo = this.rows.filter((r) => !r.skip && r.status === "ready");
+        const todo = this.rows.filter((r) => !r.skip && (r.status === "ready" || r.status === "error"));
         this.busy = true;
         this.doneCount = 0;
         this.todoCount = todo.length;
+        this.bgErrors = [];
+        this.summary = "";
         for (const r of todo) {
             await this.process(r);
             this.doneCount++;
         }
+        const ok = todo.filter((r) => r.status === "done").length;
+        this.summary = `Finished: ${ok} of ${todo.length} saved. ${todo.length - ok} failed (red cards - read the message on each).`;
         this.busy = false;
     }
 
     private async process(r: Row) {
         r.status = "working";
+        r.msg = "";
         try {
             let blob: Blob;
             if (r.customBlob) blob = r.customBlob;
@@ -479,11 +447,15 @@ export class RestoreImagesComponent {
                 if (!res.ok) throw new Error("download " + res.status);
                 blob = await res.blob();
             }
-            if (this.removeBg) {
+            let note = "original kept";
+            if (r.bg) {
                 try {
                     blob = await this.removeBackground(blob);
+                    note = "background removed";
                 } catch {
-                    this.bgWarn = true;
+                    r.status = "error";
+                    r.msg = 'Background removal failed - nothing saved. Untick "Remove background (this card)" to save it as is.';
+                    return;
                 }
             }
             blob = await this.toPng(blob, 800);
@@ -496,7 +468,15 @@ export class RestoreImagesComponent {
                 body: fd,
             });
             if (!up.ok) throw new Error("upload " + up.status);
+            // show exactly what was saved (checkerboard = transparent)
+            r.customBlob = blob;
+            r.customUrl = await new Promise<string>((res) => {
+                const fr = new FileReader();
+                fr.onload = () => res(String(fr.result));
+                fr.readAsDataURL(blob);
+            });
             r.status = "done";
+            r.msg = `(${note})`;
         } catch (e: any) {
             r.status = "error";
             r.msg = String(e?.message || e);
@@ -505,7 +485,6 @@ export class RestoreImagesComponent {
 
     private async removeBackground(b: Blob): Promise<Blob> {
         const load = new Function("u", "return import(u)") as (u: string) => Promise<any>;
-        let err: any;
         for (let i = this.bgIdx; i < BG_URLS.length; i++) {
             try {
                 if (!this.bgMods[i]) this.bgMods[i] = await load(BG_URLS[i]);
@@ -513,11 +492,12 @@ export class RestoreImagesComponent {
                 const out = await fn(b);
                 this.bgIdx = i;
                 return out;
-            } catch (e) {
-                err = e;
+            } catch (e: any) {
+                const msg = `#${i + 1}: ${String(e?.message || e).slice(0, 140)}`;
+                if (!this.bgErrors.includes(msg)) this.bgErrors.push(msg);
             }
         }
-        throw err;
+        throw new Error("all background-removal sources failed");
     }
 
     private async toPng(b: Blob, max: number): Promise<Blob> {
