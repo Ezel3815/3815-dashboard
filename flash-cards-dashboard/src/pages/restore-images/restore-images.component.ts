@@ -95,6 +95,9 @@ const BG_URLS = [
             <p class="warn">Background removal could not load - originals are saved as they are.</p>
         }
 
+        @if (rows.length) {
+            <div class="actions top"><ng-container *ngTemplateOutlet="actionsTpl" /></div>
+        }
         <div class="grid">
             @for (r of rows; track r.id) {
                 <div class="card" (mouseenter)="activeId = r.id" (click)="activeId = r.id" [class.skip]="r.skip" [class.done]="r.status === 'done'" [class.err]="r.status === 'error'">
@@ -140,14 +143,15 @@ const BG_URLS = [
         </div>
 
         @if (rows.length) {
-            <div class="footer">
-                <button class="primary" (click)="approve()" [disabled]="busy">Approve page ({{ readyCount() }})</button>
-                <button (click)="load(true)" [disabled]="busy">Next page</button>
-                @if (busy) {
-                    <span>Saving {{ doneCount }} / {{ todoCount }} - keep this tab open</span>
-                }
-            </div>
+            <div class="actions"><ng-container *ngTemplateOutlet="actionsTpl" /></div>
         }
+        <ng-template #actionsTpl>
+            <button class="primary" (click)="approve()" [disabled]="busy">Approve page ({{ readyCount() }})</button>
+            <button (click)="load(true)" [disabled]="busy">Next page</button>
+            @if (busy) {
+                <span>Saving {{ doneCount }} / {{ todoCount }} - keep this tab open</span>
+            }
+        </ng-template>
     `,
     styles: [
         `
@@ -155,7 +159,7 @@ const BG_URLS = [
             .bar label { display: flex; flex-direction: column; font-size: 12px; gap: 2px; }
             .bar .chk { flex-direction: row; align-items: center; gap: 4px; }
             .info { font-size: 13px; } .warn { color: #b26a00; font-size: 13px; }
-            .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; padding-bottom: 70px; }
+            .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
             .card { border: 3px solid #43a047; border-radius: 8px; padding: 6px; display: flex; flex-direction: column; gap: 4px; background: #fff; }
             .card.skip { border-color: #bbb; opacity: 0.6; }
             .card.done { border-color: #1565c0; } .card.err { border-color: #c62828; }
@@ -170,8 +174,8 @@ const BG_URLS = [
             .thumbs img.on { border-color: #43a047; }
             .main:focus { outline: 2px solid #1565c0; }
             .row { display: flex; gap: 4px; align-items: center; } .row input { flex: 1; min-width: 0; }
-            .footer { position: fixed; bottom: 0; left: 0; right: 0; padding: 10px 16px; background: #fff;
-                border-top: 1px solid #ccc; display: flex; gap: 12px; align-items: center; z-index: 5; }
+            .actions { display: flex; gap: 12px; align-items: center; padding: 8px 0; }
+            .actions.top { position: sticky; top: 0; background: #fff; z-index: 5; border-bottom: 1px solid #ddd; }
             button { cursor: pointer; padding: 6px 10px; } .primary { background: #43a047; color: #fff; border: 0; border-radius: 4px; }
         `,
     ],
