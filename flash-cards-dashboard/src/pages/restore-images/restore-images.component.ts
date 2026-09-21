@@ -1,4 +1,4 @@
-import { Component } from "@angular/core";
+import { Component, HostListener } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { HttpClient } from "@angular/common/http";
@@ -97,7 +97,7 @@ const BG_URLS = [
 
         <div class="grid">
             @for (r of rows; track r.id) {
-                <div class="card" [class.skip]="r.skip" [class.done]="r.status === 'done'" [class.err]="r.status === 'error'">
+                <div class="card" (mouseenter)="activeId = r.id" (click)="activeId = r.id" [class.skip]="r.skip" [class.done]="r.status === 'done'" [class.err]="r.status === 'error'">
                     <div class="flds" dir="auto">
                         @for (f of r.fields; track f.path) {
                             <div [class.used]="f.path === field"><b>{{ f.path }}:</b> {{ f.value }}</div>
@@ -113,7 +113,8 @@ const BG_URLS = [
                             <span class="small">{{ r.status === "searching" ? "Searching..." : "No picture found" }}</span>
                         }
                     </div>
-                    <div class="small">Own picture: click the box above, then Ctrl+V (or drag a file in)</div>
+                    <div class="small">Own picture: point at this card and press Ctrl+V, or choose a saved file:</div>
+                    <input type="file" accept="image/*" class="small" (change)="onFile($event, r)" />
                     @if (r.customUrl) {
                         <div class="small">Your own picture</div>
                     } @else if (r.cands.length) {
@@ -180,6 +181,7 @@ export class RestoreImagesComponent {
     field = ""; // which card field to search with ("" = auto)
     paths: { path: string; sample: string }[] = [];
     firstRaw = "";
+    activeId: number | null = null; // card the mouse touched last (target of Ctrl+V)
     hint = ""; // extra words added to every search, e.g. وراثة
     mode: "broken" | "missing" = "broken";
     defaultSide: "front" | "back" = "back";
@@ -262,6 +264,17 @@ export class RestoreImagesComponent {
             return f ? this.guessQuery([f.raw], [f.value]) : "";
         }
         return this.guessQuery(r.fields.map((f) => f.raw), r.fields.map((f) => f.value));
+    }
+    @HostListener("document:paste", ["$event"])
+    onDocPaste(e: ClipboardEvent) {
+        const t = e.target as HTMLElement | null;
+        if (e.defaultPrevented || t?.tagName === "INPUT" || t?.tagName === "TEXTAREA") return;
+        const r = this.rows.find((x) => x.id === this.activeId);
+        if (r) this.onPaste(e, r);
+    }
+    onFile(e: Event, r: Row) {
+        const f = (e.target as HTMLInputElement).files?.[0];
+        if (f) this.setCustom(r, f);
     }
     googleUrl(r: Row) {
         return "https://www.google.com/search?tbm=isch&q=" + encodeURIComponent(r.query);
