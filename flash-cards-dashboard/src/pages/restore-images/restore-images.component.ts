@@ -1,0 +1,395 @@
+import { Component } from "@angular/core";
+import { CommonModule } from "@angular/common";
+import { FormsModule } from "@angular/forms";
+import { HttpClient } from "@angular/common/http";
+import { firstValueFrom } from "rxjs";
+import { ENV } from "../../environments/environment";
+import { AuthService } from "../../services/http-services/auth.service";
+
+interface Cand {
+    thumb: string;
+    title: string;
+    src: string;
+    lic: string;
+}
+interface Row {
+    id: number;
+    deck: string;
+    side: "front" | "back";
+    texts: string[];
+    query: string;
+    en: string;
+    cands: Cand[];
+    sel: number;
+    skip: boolean;
+    status: "searching" | "ready" | "none" | "working" | "done" | "error";
+    msg: string;
+}
+
+// Background-removal library, loaded from a CDN only when needed (no npm
+// install). Tries the newer build first, then an older one known to work.
+const BG_URLS = [
+    "https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.5.8/dist/index.mjs",
+    "https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.0.0/dist/index.mjs",
+];
+
+@Component({
+    selector: "app-restore-images",
+    standalone: true,
+    imports: [CommonModule, FormsModule],
+    template: `
+        <div class="bar">
+            <label>Deck name contains
+                <input [(ngModel)]="deckTitle" dir="rtl" placeholder="الوراثة الطبية" />
+            </label>
+            <label>Cards
+                <select [(ngModel)]="mode">
+                    <option value="broken">Lost old picture</option>
+                    <option value="missing">No picture at all</option>
+                </select>
+            </label>
+            @if (mode === "missing") {
+                <label>Picture side
+                    <select [(ngModel)]="defaultSide">
+                        <option value="back">back</option>
+                        <option value="front">front</option>
+                    </select>
+                </label>
+            }
+            <label>Per page
+                <input type="number" [(ngModel)]="limit" min="1" max="100" style="width:60px" />
+            </label>
+            <label class="chk"><input type="checkbox" [(ngModel)]="removeBg" /> Remove background</label>
+            <button (click)="load(false)" [disabled]="busy">Load cards</button>
+        </div>
+
+        @if (total !== null) {
+            <p class="info">
+                {{ total }} cards still need a picture. Showing {{ rows.length }}.
+                Green border = will be saved. Click another thumbnail to change,
+                or "Skip" to leave the card alone.
+            </p>
+        }
+        @if (bgWarn) {
+            <p class="warn">Background removal could not load - originals are saved as they are.</p>
+        }
+
+        <div class="grid">
+            @for (r of rows; track r.id) {
+                <div class="card" [class.skip]="r.skip" [class.done]="r.status === 'done'" [class.err]="r.status === 'error'">
+                    <div class="txt" dir="rtl">{{ r.texts.join(" | ") }}</div>
+                    <div class="small">#{{ r.id }} - {{ r.deck }} - {{ r.side }}</div>
+                    <div class="main">
+                        @if (r.cands.length) {
+                            <img [src]="r.cands[r.sel].thumb" [title]="r.cands[r.sel].title + ' (' + r.cands[r.sel].lic + ')'" />
+                        } @else {
+                            <span class="small">{{ r.status === "searching" ? "Searching..." : "No picture found" }}</span>
+                        }
+                    </div>
+                    <div class="thumbs">
+                        @for (c of r.cands; track c.thumb; let i = $index) {
+                            <img [src]="c.thumb" [class.on]="i === r.sel" (click)="r.sel = i; r.skip = false" />
+                        }
+                    </div>
+                    <div class="row">
+                        <input [(ngModel)]="r.query" dir="rtl" (keyup.enter)="search(r, false)" />
+                        <button (click)="search(r, false)" [disabled]="busy">Search</button>
+                    </div>
+                    <div class="row">
+                        <button (click)="search(r, true)" [disabled]="busy">More (Openverse)</button>
+                        <button (click)="r.skip = !r.skip">{{ r.skip ? "Include" : "Skip" }}</button>
+                    </div>
+                    <div class="small">{{ r.status }} {{ r.msg }}</div>
+                </div>
+            }
+        </div>
+
+        @if (rows.length) {
+            <div class="footer">
+                <button class="primary" (click)="approve()" [disabled]="busy">Approve page ({{ readyCount() }})</button>
+                <button (click)="load(true)" [disabled]="busy">Next page</button>
+                @if (busy) {
+                    <span>Saving {{ doneCount }} / {{ todoCount }} - keep this tab open</span>
+                }
+            </div>
+        }
+    `,
+    styles: [
+        `
+            .bar { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 8px; }
+            .bar label { display: flex; flex-direction: column; font-size: 12px; gap: 2px; }
+            .bar .chk { flex-direction: row; align-items: center; gap: 4px; }
+            .info { font-size: 13px; } .warn { color: #b26a00; font-size: 13px; }
+            .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; padding-bottom: 70px; }
+            .card { border: 3px solid #43a047; border-radius: 8px; padding: 6px; display: flex; flex-direction: column; gap: 4px; background: #fff; }
+            .card.skip { border-color: #bbb; opacity: 0.6; }
+            .card.done { border-color: #1565c0; } .card.err { border-color: #c62828; }
+            .txt { font-size: 15px; font-weight: 600; min-height: 22px; }
+            .small { font-size: 11px; color: #666; }
+            .main { height: 150px; display: flex; align-items: center; justify-content: center;
+                background: repeating-conic-gradient(#eee 0% 25%, #fff 0% 50%) 50% / 16px 16px; }
+            .main img { max-width: 100%; max-height: 150px; }
+            .thumbs { display: flex; gap: 3px; flex-wrap: wrap; }
+            .thumbs img { width: 38px; height: 38px; object-fit: cover; cursor: pointer; border: 2px solid transparent; }
+            .thumbs img.on { border-color: #43a047; }
+            .row { display: flex; gap: 4px; } .row input { flex: 1; min-width: 0; }
+            .footer { position: fixed; bottom: 0; left: 0; right: 0; padding: 10px 16px; background: #fff;
+                border-top: 1px solid #ccc; display: flex; gap: 12px; align-items: center; z-index: 5; }
+            button { cursor: pointer; padding: 6px 10px; } .primary { background: #43a047; color: #fff; border: 0; border-radius: 4px; }
+        `,
+    ],
+})
+export class RestoreImagesComponent {
+    deckTitle = "";
+    mode: "broken" | "missing" = "broken";
+    defaultSide: "front" | "back" = "back";
+    limit = 10; // start small; raise to 50 after the test
+    removeBg = true;
+    rows: Row[] = [];
+    total: number | null = null;
+    nextAfter: number | null = null;
+    busy = false;
+    bgWarn = false;
+    doneCount = 0;
+    todoCount = 0;
+    private bgMods: any[] = [];
+    private bgIdx = 0;
+
+    constructor(
+        private http: HttpClient,
+        private auth: AuthService,
+    ) {}
+
+    readyCount() {
+        return this.rows.filter((r) => !r.skip && r.status === "ready").length;
+    }
+
+    async load(next: boolean) {
+        const params: any = { mode: this.mode, limit: String(this.limit) };
+        if (this.deckTitle.trim()) params.deck_title = this.deckTitle.trim();
+        if (next && this.nextAfter) params.after = String(this.nextAfter);
+        const res: any = await firstValueFrom(
+            this.http.get(`${ENV.BASE_URL}/image-restore`, { params }),
+        );
+        this.total = res.total;
+        this.nextAfter = res.next_after;
+        this.rows = res.cards.map((c: any): Row => {
+            const raw = this.strings(c.data);
+            const texts = raw.map((s) => this.clean(s)).filter((s) => s.length > 1 && !/^(https?:|#|rgb)/.test(s));
+            return {
+                id: c.id,
+                deck: c.deck_title ?? "",
+                side: c.side ?? this.defaultSide,
+                texts,
+                query: this.guessQuery(raw, texts),
+                en: "",
+                cands: [],
+                sel: 0,
+                skip: false,
+                status: "searching",
+                msg: "",
+            };
+        });
+        this.pool(this.rows, 4, (r) => this.search(r, false));
+    }
+
+    // ---------- text helpers ----------
+    private strings(v: any, out: string[] = []): string[] {
+        if (typeof v === "string") out.push(v);
+        else if (Array.isArray(v)) v.forEach((x) => this.strings(x, out));
+        else if (v && typeof v === "object") Object.values(v).forEach((x) => this.strings(x, out));
+        return out;
+    }
+    private clean(s: string) {
+        return s
+            .replace(/\{\{c\d+::(.*?)(::.*?)?\}\}/g, "$1")
+            .replace(/<[^>]*>/g, " ")
+            .replace(/&nbsp;|&[a-z]+;/g, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+    }
+    // Cloze answer if there is one, otherwise the shortest text (usually the term).
+    private guessQuery(raw: string[], texts: string[]) {
+        const m = raw.join(" ").match(/\{\{c\d+::(.*?)(::.*?)?\}\}/);
+        if (m) return this.clean(m[1]);
+        if (!texts.length) return "";
+        return [...texts].sort((a, b) => a.length - b.length)[0].slice(0, 80);
+    }
+
+    // ---------- search ----------
+    private async getJson(url: string): Promise<any> {
+        const r = await fetch(url);
+        if (!r.ok) throw new Error(String(r.status));
+        return r.json();
+    }
+    private fromPages(pages: any): Cand[] {
+        return Object.values(pages || {})
+            .sort((a: any, b: any) => (a.index ?? 0) - (b.index ?? 0))
+            .map((p: any) => {
+                const ii = p.imageinfo?.[0];
+                if (!ii || !/^image\/(jpeg|png|webp|gif|svg\+xml)/.test(ii.mime)) return null;
+                return {
+                    thumb: ii.thumburl || ii.url,
+                    title: String(p.title || "").replace(/^File:/, ""),
+                    src: ii.descriptionurl || "",
+                    lic: ii.extmetadata?.LicenseShortName?.value || "",
+                } as Cand;
+            })
+            .filter((x): x is Cand => !!x);
+    }
+    private readonly IMG = "&prop=imageinfo&iiprop=url|mime|extmetadata&iiurlwidth=600&iiextmetadatafilter=LicenseShortName";
+
+    // Arabic term -> Wikidata item -> its main photo + English label.
+    private async wikidata(q: string): Promise<{ cands: Cand[]; en: string }> {
+        const s = await this.getJson(
+            `https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&origin=*&type=item&limit=5&language=ar&uselang=ar&search=${encodeURIComponent(q)}`,
+        );
+        const ids: string[] = (s.search || []).map((x: any) => x.id);
+        if (!ids.length) return { cands: [], en: "" };
+        const e = await this.getJson(
+            `https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&origin=*&props=claims|labels&languages=en&ids=${ids.join("|")}`,
+        );
+        const files: string[] = [];
+        for (const id of ids) {
+            const f = e.entities?.[id]?.claims?.P18?.[0]?.mainsnak?.datavalue?.value;
+            if (f) files.push("File:" + f);
+        }
+        const en: string = e.entities?.[ids[0]]?.labels?.en?.value || "";
+        if (!files.length) return { cands: [], en };
+        const j = await this.getJson(
+            `https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&titles=${encodeURIComponent(files.join("|"))}${this.IMG}`,
+        );
+        return { cands: this.fromPages(j?.query?.pages), en };
+    }
+    private async commonsSearch(q: string): Promise<Cand[]> {
+        const j = await this.getJson(
+            `https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=8&gsrsearch=${encodeURIComponent(q)}${this.IMG}`,
+        );
+        return this.fromPages(j?.query?.pages);
+    }
+    private async openverse(q: string): Promise<Cand[]> {
+        const j = await this.getJson(
+            `https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}&page_size=8&mature=false&license_type=all-cc`,
+        );
+        return (j.results || []).map((r: any): Cand => ({
+            thumb: r.thumbnail || r.url,
+            title: r.title || "",
+            src: r.foreign_landing_url || "",
+            lic: String(r.license || "").toUpperCase(),
+        }));
+    }
+
+    async search(r: Row, more: boolean) {
+        if (!r.query.trim()) {
+            r.status = "none";
+            r.skip = true;
+            return;
+        }
+        r.status = "searching";
+        r.msg = "";
+        let found: Cand[] = [];
+        if (!more) {
+            try {
+                const w = await this.wikidata(r.query);
+                found = w.cands;
+                r.en = w.en;
+            } catch {}
+            try {
+                found = found.concat(await this.commonsSearch(r.en || r.query));
+            } catch {}
+            r.cands = [];
+            r.sel = 0;
+        } else {
+            try {
+                found = await this.openverse(r.en || r.query);
+            } catch {
+                r.msg = "(Openverse limit reached, try later)";
+            }
+        }
+        const seen = new Set(r.cands.map((c) => c.thumb));
+        for (const c of found) if (!seen.has(c.thumb)) (seen.add(c.thumb), r.cands.push(c));
+        r.status = r.cands.length ? "ready" : "none";
+        r.skip = !r.cands.length;
+    }
+
+    private async pool<T>(items: T[], n: number, fn: (x: T) => Promise<void>) {
+        let i = 0;
+        await Promise.all(
+            Array.from({ length: n }, async () => {
+                while (i < items.length) await fn(items[i++]);
+            }),
+        );
+    }
+
+    // ---------- approve: download -> remove background -> resize -> upload ----------
+    async approve() {
+        const todo = this.rows.filter((r) => !r.skip && r.status === "ready");
+        this.busy = true;
+        this.doneCount = 0;
+        this.todoCount = todo.length;
+        for (const r of todo) {
+            await this.process(r);
+            this.doneCount++;
+        }
+        this.busy = false;
+    }
+
+    private async process(r: Row) {
+        r.status = "working";
+        try {
+            const res = await fetch(r.cands[r.sel].thumb);
+            if (!res.ok) throw new Error("download " + res.status);
+            let blob = await res.blob();
+            if (this.removeBg) {
+                try {
+                    blob = await this.removeBackground(blob);
+                } catch {
+                    this.bgWarn = true;
+                }
+            }
+            blob = await this.toPng(blob, 800);
+            const fd = new FormData();
+            fd.append("side", r.side);
+            fd.append("file", blob, `card_${r.id}.png`);
+            const up = await fetch(`${ENV.BASE_URL}/image-restore/${r.id}`, {
+                method: "POST",
+                headers: { Authorization: `${this.auth.getToken()}` },
+                body: fd,
+            });
+            if (!up.ok) throw new Error("upload " + up.status);
+            r.status = "done";
+        } catch (e: any) {
+            r.status = "error";
+            r.msg = String(e?.message || e);
+        }
+    }
+
+    private async removeBackground(b: Blob): Promise<Blob> {
+        const load = new Function("u", "return import(u)") as (u: string) => Promise<any>;
+        let err: any;
+        for (let i = this.bgIdx; i < BG_URLS.length; i++) {
+            try {
+                if (!this.bgMods[i]) this.bgMods[i] = await load(BG_URLS[i]);
+                const fn = this.bgMods[i].removeBackground || this.bgMods[i].default;
+                const out = await fn(b);
+                this.bgIdx = i;
+                return out;
+            } catch (e) {
+                err = e;
+            }
+        }
+        throw err;
+    }
+
+    private async toPng(b: Blob, max: number): Promise<Blob> {
+        const bmp = await createImageBitmap(b);
+        const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+        const c = document.createElement("canvas");
+        c.width = Math.round(bmp.width * k);
+        c.height = Math.round(bmp.height * k);
+        c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
+        return new Promise<Blob>((res, rej) =>
+            c.toBlob((x) => (x ? res(x) : rej(new Error("png"))), "image/png"),
+        );
+    }
+}
