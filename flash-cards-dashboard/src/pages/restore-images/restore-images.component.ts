@@ -16,7 +16,7 @@ interface Row {
     id: number;
     deck: string;
     side: "front" | "back";
-    texts: string[];
+    fields: { path: string; raw: string; value: string }[];
     query: string;
     en: string;
     cands: Cand[];
@@ -73,6 +73,22 @@ const BG_URLS = [
                 or "Skip" to leave the card alone.
             </p>
         }
+        @if (paths.length) {
+            <div class="bar">
+                <label>Search using this card field
+                    <select [(ngModel)]="field" (ngModelChange)="onField()">
+                        <option value="">Auto (shortest text)</option>
+                        @for (p of paths; track p.path) {
+                            <option [value]="p.path">{{ p.path }} - {{ p.sample }}</option>
+                        }
+                    </select>
+                </label>
+            </div>
+            <details>
+                <summary class="small">Raw data of the first card (send me this if fields look wrong)</summary>
+                <pre dir="ltr" class="small">{{ firstRaw }}</pre>
+            </details>
+        }
         @if (bgWarn) {
             <p class="warn">Background removal could not load - originals are saved as they are.</p>
         }
@@ -80,7 +96,11 @@ const BG_URLS = [
         <div class="grid">
             @for (r of rows; track r.id) {
                 <div class="card" [class.skip]="r.skip" [class.done]="r.status === 'done'" [class.err]="r.status === 'error'">
-                    <div class="txt" dir="rtl">{{ r.texts.join(" | ") }}</div>
+                    <div class="flds" dir="auto">
+                        @for (f of r.fields; track f.path) {
+                            <div [class.used]="f.path === field"><b>{{ f.path }}:</b> {{ f.value }}</div>
+                        }
+                    </div>
                     <div class="small">#{{ r.id }} - {{ r.deck }} - {{ r.side }}</div>
                     <div class="main">
                         @if (r.cands.length) {
@@ -130,7 +150,8 @@ const BG_URLS = [
             .card { border: 3px solid #43a047; border-radius: 8px; padding: 6px; display: flex; flex-direction: column; gap: 4px; background: #fff; }
             .card.skip { border-color: #bbb; opacity: 0.6; }
             .card.done { border-color: #1565c0; } .card.err { border-color: #c62828; }
-            .txt { font-size: 15px; font-weight: 600; min-height: 22px; }
+            .flds { font-size: 13px; min-height: 22px; max-height: 96px; overflow: auto; }
+            .flds .used { background: #e8f5e9; font-weight: 600; }
             .small { font-size: 11px; color: #666; }
             .main { height: 150px; display: flex; align-items: center; justify-content: center;
                 background: repeating-conic-gradient(#eee 0% 25%, #fff 0% 50%) 50% / 16px 16px; }
@@ -147,6 +168,9 @@ const BG_URLS = [
 })
 export class RestoreImagesComponent {
     deckTitle = "";
+    field = ""; // which card field to search with ("" = auto)
+    paths: { path: string; sample: string }[] = [];
+    firstRaw = "";
     hint = ""; // extra words added to every search, e.g. وراثة
     mode: "broken" | "missing" = "broken";
     defaultSide: "front" | "back" = "back";
@@ -165,7 +189,11 @@ export class RestoreImagesComponent {
     constructor(
         private http: HttpClient,
         private auth: AuthService,
-    ) {}
+    ) {
+        try {
+            this.field = localStorage.getItem("restore_field") || "";
+        } catch {}
+    }
 
     readyCount() {
         return this.rows.filter((r) => !r.skip && r.status === "ready").length;
@@ -181,14 +209,13 @@ export class RestoreImagesComponent {
         this.total = res.total;
         this.nextAfter = res.next_after;
         this.rows = res.cards.map((c: any): Row => {
-            const raw = this.strings(c.data);
-            const texts = raw.map((s) => this.clean(s)).filter((s) => s.length > 1 && !/^(https?:|#|rgb)/.test(s));
+            const fields = this.leaves(c.data, "");
             return {
                 id: c.id,
                 deck: c.deck_title ?? "",
                 side: c.side ?? this.defaultSide,
-                texts,
-                query: this.guessQuery(raw, texts),
+                fields,
+                query: "",
                 en: "",
                 cands: [],
                 sel: 0,
@@ -197,15 +224,40 @@ export class RestoreImagesComponent {
                 msg: "",
             };
         });
+        this.firstRaw = this.rows.length ? JSON.stringify(res.cards[0].data, null, 1).slice(0, 1500) : "";
+        const seen = new Map<string, string>();
+        for (const r of this.rows)
+            for (const f of r.fields) if (!seen.has(f.path)) seen.set(f.path, f.value.slice(0, 30));
+        this.paths = [...seen].map(([path, sample]) => ({ path, sample }));
+        if (this.field && !seen.has(this.field)) this.field = "";
+        for (const r of this.rows) r.query = this.queryFor(r);
         this.pool(this.rows, 4, (r) => this.search(r, false));
     }
 
     // ---------- text helpers ----------
-    private strings(v: any, out: string[] = []): string[] {
-        if (typeof v === "string") out.push(v);
-        else if (Array.isArray(v)) v.forEach((x) => this.strings(x, out));
-        else if (v && typeof v === "object") Object.values(v).forEach((x) => this.strings(x, out));
+    // every text value of the card, with its key path (e.g. "front", "back.text")
+    private leaves(v: any, prefix: string, out: { path: string; raw: string; value: string }[] = []) {
+        if (typeof v === "string") {
+            const value = this.clean(v);
+            if (value.length > 1 && !/^(https?:|#|rgb)/.test(value)) out.push({ path: prefix, raw: v, value });
+        } else if (Array.isArray(v)) v.forEach((x, i) => this.leaves(x, `${prefix}[${i}]`, out));
+        else if (v && typeof v === "object")
+            for (const [k, x] of Object.entries(v)) this.leaves(x, prefix ? `${prefix}.${k}` : k, out);
         return out;
+    }
+    private queryFor(r: Row): string {
+        if (this.field) {
+            const f = r.fields.find((x) => x.path === this.field);
+            return f ? this.guessQuery([f.raw], [f.value]) : "";
+        }
+        return this.guessQuery(r.fields.map((f) => f.raw), r.fields.map((f) => f.value));
+    }
+    onField() {
+        try {
+            localStorage.setItem("restore_field", this.field);
+        } catch {}
+        for (const r of this.rows) r.query = this.queryFor(r);
+        this.pool(this.rows, 4, (r) => this.search(r, false));
     }
     private clean(s: string) {
         return s
