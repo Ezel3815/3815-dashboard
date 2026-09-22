@@ -1,4 +1,3 @@
-
 import { Component, HostListener } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
@@ -32,10 +31,17 @@ interface Row {
 
 // Background-removal library, loaded from a CDN only when needed (no npm
 // install). Tries the newer build first, then an older one known to work.
+const BG_VERSION = "1.5.8";
 const BG_URLS = [
-    "https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.5.8/dist/index.mjs",
-    "https://esm.sh/@imgly/background-removal@1.5.8",
-    "https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.0.0/dist/index.mjs",
+    `https://cdn.jsdelivr.net/npm/@imgly/background-removal@${BG_VERSION}/dist/index.mjs`,
+    `https://esm.sh/@imgly/background-removal@${BG_VERSION}`,
+];
+// Where the ~40MB model itself is downloaded from. staticimgly.com is the
+// library's own default and is tried first; the jsdelivr copy is a fallback
+// for networks that can't reach staticimgly.com.
+const BG_PUBLIC_PATHS = [
+    undefined,
+    `https://cdn.jsdelivr.net/npm/@imgly/background-removal-data@${BG_VERSION}/dist/`,
 ];
 
 @Component({
@@ -74,6 +80,7 @@ const BG_URLS = [
             </label>
             <label class="chk"><input type="checkbox" [(ngModel)]="removeBg" (ngModelChange)="setAllBg()" /> Remove background (all cards)</label>
             <button (click)="load(false)" [disabled]="busy">Load cards</button>
+            @if (busy) { <span class="spin"></span><span class="small">Working…</span> }
         </div>
 
         @if (total !== null) {
@@ -99,6 +106,14 @@ const BG_URLS = [
                 <pre dir="ltr" class="small">{{ firstRaw }}</pre>
             </details>
         }
+        @if (busy) {
+            <div class="progress">
+                <span class="spin"></span>
+                Saving card {{ doneCount + 1 }} of {{ todoCount }}
+                ({{ todoCount ? ((doneCount / todoCount) * 100 | number: "1.0-0") : 0 }}%)
+                — first one is slow (downloading the cutout tool), please keep this tab open.
+            </div>
+        }
         <div class="grid">
             @for (r of rows; track r.id) {
                 <div class="card" (mouseenter)="activeId = r.id" (click)="activeId = r.id" [class.skip]="r.skip" [class.done]="r.status === 'done'" [class.err]="r.status === 'error'">
@@ -109,7 +124,9 @@ const BG_URLS = [
                     </div>
                     <div class="small">#{{ r.id }} - {{ r.deck }} - {{ r.side }}</div>
                     <div class="main" tabindex="0" (paste)="onPaste($event, r)" (dragover)="$event.preventDefault()" (drop)="onDrop($event, r)">
-                        @if (r.customUrl) {
+                        @if (r.status === "working") {
+                            <span class="spin"></span>
+                        } @else if (r.customUrl) {
                             <img [src]="r.customUrl" title="Your picture" />
                         } @else if (r.cands.length) {
                             <img [src]="r.cands[r.sel].thumb" [title]="r.cands[r.sel].title + ' (' + r.cands[r.sel].lic + ')'" />
@@ -185,6 +202,12 @@ const BG_URLS = [
             .row { display: flex; gap: 4px; align-items: center; } .row input { flex: 1; min-width: 0; }
             .actions { display: flex; gap: 12px; align-items: center; padding: 8px 0; }
             .actions.top { position: sticky; top: 0; background: #fff; z-index: 5; border-bottom: 1px solid #ddd; }
+            .spin { display: inline-block; width: 14px; height: 14px; border: 2px solid #ccc; border-top-color: #1565c0;
+                border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: middle; }
+            .main .spin { width: 24px; height: 24px; border-width: 3px; }
+            @keyframes spin { to { transform: rotate(360deg); } }
+            .progress { position: sticky; top: 40px; z-index: 4; background: #e3f2fd; border: 1px solid #90caf9;
+                border-radius: 6px; padding: 6px 10px; font-size: 13px; display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
             button { cursor: pointer; padding: 6px 10px; } .primary { background: #43a047; color: #fff; border: 0; border-radius: 4px; }
         `,
     ],
@@ -552,18 +575,29 @@ export class RestoreImagesComponent {
     private async removeBackground(b: Blob): Promise<Blob> {
         const load = new Function("u", "return import(u)") as (u: string) => Promise<any>;
         for (let i = this.bgIdx; i < BG_URLS.length; i++) {
+            let mod: any;
             try {
-                if (!this.bgMods[i]) this.bgMods[i] = await load(BG_URLS[i]);
-                const fn = this.bgMods[i].removeBackground || this.bgMods[i].default;
-                const out = await fn(b);
-                this.bgIdx = i;
-                return out;
+                mod = this.bgMods[i] ??= await load(BG_URLS[i]);
             } catch (e: any) {
-                const msg = `#${i + 1}: ${String(e?.message || e).slice(0, 140)}`;
-                if (!this.bgErrors.includes(msg)) this.bgErrors.push(msg);
+                this.note(`Couldn't load the cutout tool itself (source ${i + 1}/${BG_URLS.length}): ${String(e?.message || e).slice(0, 100)}`);
+                continue; // try the next JS source
+            }
+            const fn = mod.removeBackground || mod.default;
+            for (let j = 0; j < BG_PUBLIC_PATHS.length; j++) {
+                try {
+                    const cfg = BG_PUBLIC_PATHS[j] ? { publicPath: BG_PUBLIC_PATHS[j], model: "small" } : { model: "small" };
+                    const out = await fn(b, cfg);
+                    this.bgIdx = i;
+                    return out;
+                } catch (e: any) {
+                    this.note(`Cutout tool loaded, but its ~40MB model failed to download (attempt ${j + 1}/${BG_PUBLIC_PATHS.length}): ${String(e?.message || e).slice(0, 100)}`);
+                }
             }
         }
-        throw new Error("all background-removal sources failed");
+        throw new Error("Could not run background removal on this network/browser. Untick the box for this card and save the plain picture instead.");
+    }
+    private note(msg: string) {
+        if (!this.bgErrors.includes(msg)) this.bgErrors.push(msg);
     }
 
     private async toPng(b: Blob, max: number): Promise<Blob> {
