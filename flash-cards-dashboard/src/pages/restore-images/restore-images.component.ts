@@ -243,6 +243,7 @@ export class RestoreImagesComponent {
             this.field = localStorage.getItem("restore_field") || "";
         } catch {}
         this.loadDecks();
+        this.load(false); // auto-load the first page on open, no need to click "Load cards"
     }
 
     async loadDecks() {
@@ -523,6 +524,8 @@ export class RestoreImagesComponent {
         const ok = todo.filter((r) => r.status === "done").length;
         this.summary = `Finished: ${ok} of ${todo.length} saved. ${todo.length - ok} failed (red cards - read the message on each).`;
         this.busy = false;
+        this.rows = this.rows.filter((r) => r.status !== "done"); // drop cards you're done with
+        if (!this.rows.length) await this.load(false); // page is clear, pull the next batch automatically
     }
 
     private async process(r: Row) {
