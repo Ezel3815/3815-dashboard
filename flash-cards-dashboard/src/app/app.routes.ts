@@ -14,11 +14,17 @@ import { UsersCrudConfig } from "../cruds-configs/users.crud-config";
 import { DecksCrudConfig } from "../cruds-configs/decks.crud-config";
 import { CodesCrudConfig } from "../cruds-configs/codes.crud-config";
 import { RestoreImagesComponent } from "../pages/restore-images/restore-images.component";
+import { AiCardImportComponent } from "../pages/ai-card-import/ai-card-import.component";
 
 export const routes: Routes = [
     {
         path: "restore-images",
         component: RestoreImagesComponent,
+        canActivate: [AuthGuard],
+    },
+    {
+        path: "ai-cards",
+        component: AiCardImportComponent,
         canActivate: [AuthGuard],
     },
     {
