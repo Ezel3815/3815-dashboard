@@ -78,19 +78,20 @@ interface DraftCard {
     `,
     styles: [
         `
+            :host { display: block; padding: 8px 40px 32px; }
             .bar { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px; }
             .bar label { display: flex; flex-direction: column; font-size: 12px; gap: 2px; }
-            .info { font-size: 13px; } .warn { color: #b26a00; font-size: 13px; }
+            .info { font-size: 13px; } .warn { color: #92400e; font-size: 13px; }
             .actions { display: flex; gap: 12px; align-items: center; padding: 8px 0; }
             .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
-            .card { border: 3px solid #90caf9; border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 6px; background: #fff; }
-            .card.done { border-color: #1565c0; } .card.err { border-color: #c62828; }
+            .card { border: 1px solid var(--mk-border); border-radius: var(--mk-radius); box-shadow: var(--mk-shadow); padding: 8px; display: flex; flex-direction: column; gap: 6px; background: #fff; }
+            .card.done { border-color: #15803d; } .card.err { border-color: #b91c1c; }
             .card textarea { width: 100%; font-size: 13px; }
-            .small { font-size: 11px; color: #666; display: flex; flex-direction: column; gap: 2px; }
-            .ok { color: #2e7d32; font-weight: 700; }
+            .small { font-size: 11px; color: var(--mk-text-soft); display: flex; flex-direction: column; gap: 2px; }
+            .ok { color: #15803d; font-weight: 700; }
             .row { display: flex; gap: 6px; }
             button { cursor: pointer; padding: 6px 10px; }
-            .primary { background: #43a047; color: #fff; border: 0; border-radius: 4px; }
+            .primary { background: var(--mk-accent); color: #fff; border: 0; border-radius: 8px; }
         `,
     ],
 })
