@@ -57,7 +57,9 @@ export class DecksCrudConfig implements BaseCrudConfig {
         },
     ];
 
-    filters: Form = {};
+    filters: Form = {
+        title: { title: "Search by name", type: FieldType.STRING },
+    };
 
     tableControls: ControlButtonConfig[] = [
         { icon: "edit_square", action: (row: any) => this.onUpdate(row) },
@@ -69,7 +71,10 @@ export class DecksCrudConfig implements BaseCrudConfig {
         paginationOptions?: PaginationOptions,
         sortOptions?: SortingOptions,
     ) => {
-        return this.decksService.read(paginationOptions?.pageIndex ?? 0);
+        return this.decksService.read(
+            paginationOptions?.pageIndex ?? 0,
+            filtersOptions,
+        );
     };
 
     createForm: Form = {
