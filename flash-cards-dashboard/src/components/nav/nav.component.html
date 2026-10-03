@@ -13,6 +13,7 @@
                 *ngFor="let item of menuItems"
                 mat-list-item
                 [routerLink]="'/' + item.path"
+                routerLinkActive="active-link"
             >
                 {{ item.title | translate }}
             </a>
