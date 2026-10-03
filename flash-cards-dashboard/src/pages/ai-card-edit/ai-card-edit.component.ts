@@ -134,7 +134,7 @@ export class AiCardEditComponent {
     error = "";
     proposals: Proposal[] = [];
 
-    private readonly GEMINI_MODEL = "gemini-2.0-flash-lite";
+    private readonly GEMINI_MODEL = "gemini-3.5-flash-lite";
     private readonly BATCH = 25;
 
     constructor(
