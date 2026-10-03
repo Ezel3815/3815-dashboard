@@ -44,6 +44,7 @@ export class NavComponent {
         { path: "codes", title: "Codes" },
         { path: "restore-images", title: "Restore images" },
         { path: "ai-cards", title: "AI Card Import" },
+        { path: "ai-cards-edit", title: "AI Card Edit" },
     ];
 
     isHandset$: Observable<boolean> = this.breakpointObserver
