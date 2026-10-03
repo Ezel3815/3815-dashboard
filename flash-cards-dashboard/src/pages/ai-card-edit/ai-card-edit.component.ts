@@ -2,6 +2,7 @@ import { Component } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { HttpClient } from "@angular/common/http";
+import { DomSanitizer, SafeHtml } from "@angular/platform-browser";
 import { firstValueFrom } from "rxjs";
 import { ENV } from "../../environments/environment";
 import { AuthService } from "../../services/http-services/auth.service";
@@ -45,18 +46,18 @@ interface Proposal {
         @if (loaded) {
             <p class="info">{{ cards.length }} cards loaded{{ skipped ? " (" + skipped + " skipped: not plain front/back text)" : "" }}.</p>
             @if (skipNote) { <p class="info">{{ skipNote }}</p> }
-            @if (samples) {
-                <details open>
-                    <summary class="small">Raw card samples (copy this and send it to Claude)</summary>
-                    <textarea [value]="samples" readonly rows="12" style="width:100%;max-width:700px;font-size:11px;font-family:monospace" (focus)="$any($event.target).select()"></textarea>
-                    <button (click)="copySamples()">Copy</button>
-                </details>
-            }
         }
         @if (cards.length) {
             <label class="wide">What should the AI do?
                 <textarea [(ngModel)]="instruction" rows="3" dir="auto"></textarea>
             </label>
+            <div class="actions">
+                <label class="chk"><input type="checkbox" [(ngModel)]="colorize" /> Apply colouring</label>
+                @if (colorize) {
+                    <label class="chk">Answer colour <input type="color" [(ngModel)]="mainColor" /></label>
+                    <label class="chk">Highlight colour <input type="color" [(ngModel)]="hiColor" /></label>
+                }
+            </div>
             <div class="actions">
                 <button class="primary" (click)="run()" [disabled]="busy || !apiKey">
                     {{ busy ? progress : "Suggest edits" }}
@@ -77,13 +78,16 @@ interface Proposal {
                         <div class="cols">
                             <div class="col old">
                                 <div class="small">Old (card #{{ p.id }})</div>
-                                <div class="box" dir="auto"><b>Front:</b> {{ p.oldQ }}</div>
-                                <div class="box" dir="auto"><b>Back:</b> {{ p.oldA }}</div>
+                                <div class="box" dir="auto"><b>Front:</b> <span [innerHTML]="html(p.oldQ)"></span></div>
+                                <div class="box" dir="auto"><b>Back:</b> <span [innerHTML]="html(p.oldA)"></span></div>
                             </div>
                             <div class="col new">
                                 <div class="small">New (editable)</div>
                                 <textarea [(ngModel)]="p.newQ" rows="3" dir="auto"></textarea>
                                 <textarea [(ngModel)]="p.newA" rows="3" dir="auto"></textarea>
+                                <div class="small">Preview</div>
+                                <div class="box prev" dir="auto"><b>Front:</b> <span [innerHTML]="html(p.newQ)"></span></div>
+                                <div class="box prev" dir="auto"><b>Back:</b> <span [innerHTML]="html(p.newA)"></span></div>
                             </div>
                         </div>
                         <div class="row">
@@ -117,6 +121,8 @@ interface Proposal {
             .old .box { background: #fef2f2; } .new textarea { width: 100%; font-size: 13px; background: #f0fdf4; }
             .small { font-size: 11px; color: var(--mk-text-soft); } .ok { color: #15803d; font-weight: 700; }
             .row { display: flex; gap: 6px; align-items: center; }
+            .chk { flex-direction: row !important; align-items: center; gap: 6px !important; font-size: 13px; }
+            .prev { background: #f8fafc; border: 1px solid #e2e8f0; }
             button { cursor: pointer; padding: 6px 10px; }
             .primary { background: var(--mk-accent); color: #fff; border: 0; border-radius: 8px; }
             @media (max-width: 700px) { .cols { grid-template-columns: 1fr; } }
@@ -132,7 +138,9 @@ export class AiCardEditComponent {
     skipped = 0;
     loaded = false;
     skipNote = "";
-    samples = "";
+    colorize = true;
+    mainColor = "#009688";
+    hiColor = "#673ab7";
     instruction =
         "Fix spelling and grammar, make each question clear and atomic (one fact per card), and make the answer short and consistent in style. Do not change the meaning or the language of a card.";
     busy = false;
@@ -148,6 +156,7 @@ export class AiCardEditComponent {
     constructor(
         private http: HttpClient,
         private auth: AuthService,
+        private sanitizer: DomSanitizer,
     ) {
         try {
             this.apiKey = localStorage.getItem("gemini_api_key") || "";
@@ -196,7 +205,6 @@ export class AiCardEditComponent {
         this.ran = false;
         this.loaded = false;
         this.skipNote = "";
-        this.samples = "";
         this.cards = [];
         try {
             const res = await fetch(`${ENV.BASE_URL}/cards/${this.deckId}`, {
@@ -214,7 +222,7 @@ export class AiCardEditComponent {
                 }
                 const q = data?.front?.text;
                 const a = data?.back?.text;
-                if (String(r.type).toUpperCase() === "BASIC" && typeof q === "string" && typeof a === "string") {
+                if (["BASIC", "CLOZE"].includes(String(r.type).toUpperCase()) && typeof q === "string" && typeof a === "string") {
                     this.cards.push({ id: r.id, type: r.type, q, a, data });
                 } else {
                     this.skipped++;
@@ -222,7 +230,6 @@ export class AiCardEditComponent {
                         this.skipNote = `Example of a skipped card (#${r.id}): type=${r.type}, data keys=${data && typeof data === "object" ? Object.keys(data).join(", ") : typeof data}`;
                 }
             }
-            this.samples = this.collectSamples(rows);
             this.loaded = true;
         } catch (e: any) {
             this.error = "Could not load cards: " + String(e?.message || e);
@@ -231,45 +238,72 @@ export class AiCardEditComponent {
         }
     }
 
-    // Picks example cards (one per type, plus ones that look coloured) so the real data format can be seen.
-    private collectSamples(rows: any[]): string {
-        const out: any[] = [];
-        const seenTypes = new Set<string>();
-        let colored = 0;
-        for (const r of rows) {
-            let data = r.data;
-            for (let n = 0; n < 3 && typeof data === "string"; n++) {
-                try { data = JSON.parse(data); } catch { break; }
-            }
-            const looksColored = /colou?r|background|bg|style|#[0-9a-f]{3,8}\b|rgb/i.test(JSON.stringify(data));
-            const newType = !seenTypes.has(r.type);
-            if (newType || (looksColored && colored < 2)) {
-                seenTypes.add(r.type);
-                if (looksColored && !newType) colored++;
-                out.push({ id: r.id, type: r.type, data });
-            }
-            if (out.length >= 6) break;
-        }
-        return JSON.stringify(out, null, 1);
-    }
-
-    async copySamples() {
-        try { await navigator.clipboard.writeText(this.samples); } catch {}
-    }
-
     pendingCount() {
         return this.proposals.filter((p) => p.status === "pending" || p.status === "error").length;
     }
 
+    // ---- safe HTML (cards store simple HTML such as <b> and <span style="color:#...">) ----
+    private readonly ALLOWED_TAGS = new Set(["B", "I", "U", "STRONG", "EM", "BR", "SPAN", "DIV", "P", "SUB", "SUP", "UL", "OL", "LI"]);
+    private readonly DROP_TAGS = new Set(["SCRIPT", "STYLE", "IFRAME", "OBJECT", "EMBED", "LINK", "META"]);
+    private htmlCache = new Map<string, SafeHtml>();
+
+    /** Keeps only simple formatting tags and colour styles; removes everything else. */
+    cleanHtml(raw: string): string {
+        const doc = new DOMParser().parseFromString(`<body>${raw ?? ""}</body>`, "text/html");
+        const walk = (node: Element) => {
+            for (const child of Array.from(node.childNodes)) {
+                if (child.nodeType === 3) continue;
+                if (child.nodeType !== 1) { child.remove(); continue; }
+                const el = child as Element;
+                if (this.DROP_TAGS.has(el.tagName)) { el.remove(); continue; }
+                if (!this.ALLOWED_TAGS.has(el.tagName)) {
+                    walk(el);
+                    el.replaceWith(...Array.from(el.childNodes));
+                    continue;
+                }
+                const style = el.getAttribute("style") ?? "";
+                for (const at of Array.from(el.attributes)) el.removeAttribute(at.name);
+                const safe = style
+                    .split(";")
+                    .map((x) => x.trim())
+                    .filter((x) => /^(color|background-color)\s*:\s*(#[0-9a-f]{3,8}|rgba?\([\d\s,.%]+\)|[a-z]+)$/i.test(x));
+                if (safe.length) el.setAttribute("style", safe.join("; ") + ";");
+                walk(el);
+            }
+        };
+        walk(doc.body);
+        return doc.body.innerHTML;
+    }
+
+    html(raw: string): SafeHtml {
+        let v = this.htmlCache.get(raw);
+        if (!v) {
+            v = this.sanitizer.bypassSecurityTrustHtml(this.cleanHtml(raw));
+            if (this.htmlCache.size > 2000) this.htmlCache.clear();
+            this.htmlCache.set(raw, v);
+        }
+        return v;
+    }
+
     private buildPrompt(batch: { id: number; q: string; a: string }[]) {
+        const style = this.colorize
+            ? `Formatting (the text of each card is simple HTML, keep it valid): use ONLY the tags <b>, <i>, <u>, <br> and <span style="color: #rrggbb;">.
+- The question (front) stays wrapped in <b>...</b> with no colour.
+- The answer (back) is wrapped as <span style="color: ${this.mainColor};"><b>...</b></span>.
+- Inside the answer, wrap only the 1-3 most important key terms (not the whole answer) in <span style="color: ${this.hiColor};">...</span>.
+- Keep any other existing colours the card already uses.`
+            : `Formatting: the text of each card is simple HTML. Keep every existing HTML tag and colour exactly as it is; only change the wording, and keep the result valid HTML.`;
         return `
 You are editing existing flashcards for a medical-education app.
 Task from the user: ${this.instruction}
 
 Rules:
 - Keep each card in its original language. Never change the medical meaning.
+- If the text contains cloze markers like {{c1::...}}, keep every marker exactly as it is.
+- ${style}
 - Only return cards you actually changed. If a card is already fine, leave it out.
 - Return ONLY a JSON array, no markdown, in this shape: [{"id": 1, "question": "...", "answer": "..."}]
+- "question" and "answer" are the full HTML text of the front and the back.
 - "id" must be copied exactly from the input.
 
 Cards:
@@ -305,13 +339,15 @@ ${JSON.stringify(batch.map((c) => ({ id: c.id, question: c.q, answer: c.a })))}
                     const card = batch.find((c) => c.id === o.id); // ignore ids the AI invented
                     if (!card || typeof o.question !== "string" || typeof o.answer !== "string") continue;
                     if (o.question.trim() === card.q.trim() && o.answer.trim() === card.a.trim()) continue;
+                    const markers = (t: string) => (t.match(/\{\{c\d+::/g) || []).length;
+                    if (markers(card.q + card.a) !== markers(o.question + o.answer)) continue; // never allow broken cloze markers
                     this.proposals.push({
                         id: card.id,
                         type: card.type,
                         oldQ: card.q,
                         oldA: card.a,
-                        newQ: o.question,
-                        newA: o.answer,
+                        newQ: this.cleanHtml(o.question),
+                        newA: this.cleanHtml(o.answer),
                         rawData: card.data,
                         status: "pending",
                         msg: "",
