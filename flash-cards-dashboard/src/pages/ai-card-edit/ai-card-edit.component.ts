@@ -151,7 +151,8 @@ export class AiCardEditComponent {
     proposals: Proposal[] = [];
 
     private readonly GEMINI_MODEL = "gemini-3.5-flash-lite";
-    private readonly BATCH = 25;
+    private readonly BATCH = 10;
+    failedCards = 0;
 
     constructor(
         private http: HttpClient,
@@ -311,50 +312,93 @@ ${JSON.stringify(batch.map((c) => ({ id: c.id, question: c.q, answer: c.a })))}
 `.trim();
     }
 
+    /** Sends one batch to Gemini. If the answer is cut off or unreadable, retries with smaller batches. */
+    private async processBatch(batch: { id: number; type: string; q: string; a: string; data: any }[]) {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.GEMINI_MODEL}:generateContent?key=${this.apiKey}`;
+        const res = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                contents: [{ parts: [{ text: this.buildPrompt(batch) }] }],
+                generationConfig: {
+                    temperature: 0.2,
+                    maxOutputTokens: 8192,
+                    responseMimeType: "application/json",
+                    responseSchema: {
+                        type: "ARRAY",
+                        items: {
+                            type: "OBJECT",
+                            properties: {
+                                id: { type: "INTEGER" },
+                                question: { type: "STRING" },
+                                answer: { type: "STRING" },
+                            },
+                            required: ["id", "question", "answer"],
+                        },
+                    },
+                },
+            }),
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json?.error?.message || `Gemini error ${res.status}`);
+
+        const cand = json?.candidates?.[0];
+        const raw: string = (cand?.content?.parts ?? []).map((x: any) => x?.text ?? "").join("");
+        let out: { id: number; question: string; answer: string }[] | null = null;
+        if (cand?.finishReason !== "MAX_TOKENS") {
+            try {
+                const parsed = JSON.parse(raw.replace(/```json|```/g, "").trim() || "[]");
+                if (Array.isArray(parsed)) out = parsed;
+            } catch {}
+        }
+
+        if (!out) {
+            // cut off or malformed: split the batch and try again; give up on a single bad card
+            if (batch.length > 1) {
+                const mid = Math.ceil(batch.length / 2);
+                await this.processBatch(batch.slice(0, mid));
+                await this.processBatch(batch.slice(mid));
+            } else {
+                this.failedCards++;
+            }
+            return;
+        }
+
+        for (const o of out) {
+            const card = batch.find((c) => c.id === o?.id); // ignore ids the AI invented
+            if (!card || typeof o.question !== "string" || typeof o.answer !== "string") continue;
+            if (o.question.trim() === card.q.trim() && o.answer.trim() === card.a.trim()) continue;
+            const markers = (t: string) => (t.match(/\{\{c\d+::/g) || []).length;
+            if (markers(card.q + card.a) !== markers(o.question + o.answer)) continue; // never allow broken cloze markers
+            this.proposals.push({
+                id: card.id,
+                type: card.type,
+                oldQ: card.q,
+                oldA: card.a,
+                newQ: this.cleanHtml(o.question),
+                newA: this.cleanHtml(o.answer),
+                rawData: card.data,
+                status: "pending",
+                msg: "",
+            });
+        }
+    }
+
     async run() {
         this.busy = true;
         this.error = "";
         this.ran = false;
         this.proposals = [];
+        this.failedCards = 0;
         try {
             for (let i = 0; i < this.cards.length; i += this.BATCH) {
                 const batch = this.cards.slice(i, i + this.BATCH);
                 this.progress = `Working… ${Math.min(i + this.BATCH, this.cards.length)}/${this.cards.length}`;
-                const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.GEMINI_MODEL}:generateContent?key=${this.apiKey}`;
-                const res = await fetch(url, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                        contents: [{ parts: [{ text: this.buildPrompt(batch) }] }],
-                        generationConfig: { temperature: 0.2, responseMimeType: "application/json" },
-                    }),
-                });
-                const json = await res.json();
-                if (!res.ok) throw new Error(json?.error?.message || `Gemini error ${res.status}`);
-                const raw = json?.candidates?.[0]?.content?.parts?.[0]?.text ?? "[]";
-                const out: { id: number; question: string; answer: string }[] = JSON.parse(
-                    raw.replace(/```json|```/g, "").trim(),
-                );
-                for (const o of out) {
-                    const card = batch.find((c) => c.id === o.id); // ignore ids the AI invented
-                    if (!card || typeof o.question !== "string" || typeof o.answer !== "string") continue;
-                    if (o.question.trim() === card.q.trim() && o.answer.trim() === card.a.trim()) continue;
-                    const markers = (t: string) => (t.match(/\{\{c\d+::/g) || []).length;
-                    if (markers(card.q + card.a) !== markers(o.question + o.answer)) continue; // never allow broken cloze markers
-                    this.proposals.push({
-                        id: card.id,
-                        type: card.type,
-                        oldQ: card.q,
-                        oldA: card.a,
-                        newQ: this.cleanHtml(o.question),
-                        newA: this.cleanHtml(o.answer),
-                        rawData: card.data,
-                        status: "pending",
-                        msg: "",
-                    });
-                }
+                await this.processBatch(batch);
             }
             this.ran = true;
+            if (this.failedCards)
+                this.error = `${this.failedCards} card(s) were skipped because the AI returned an unreadable answer for them. Run again to retry them.`;
         } catch (e: any) {
             this.error = "AI edit failed: " + String(e?.message || e);
         } finally {
