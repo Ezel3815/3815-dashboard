@@ -11,19 +11,60 @@
 // Define the palettes for your theme using the Material Design palettes available in palette.scss
 // (imported above). For each palette, you can optionally specify a default, lighter, and darker
 // hue. Available color palettes: https://material.io/design/color/
-$student-system-frontend-primary: mat.define-palette(mat.$indigo-palette);
-$student-system-frontend-accent: mat.define-palette(
-    mat.$pink-palette,
-    A200,
-    A100,
-    A400
+// Brand palette: one calm indigo accent. Colour is kept for actions and state only.
+$mosaik-indigo: (
+    50: #eef2ff,
+    100: #e0e7ff,
+    200: #c7d2fe,
+    300: #a5b4fc,
+    400: #818cf8,
+    500: #6366f1,
+    600: #4f46e5,
+    700: #4338ca,
+    800: #3730a3,
+    900: #312e81,
+    A100: #c7d2fe,
+    A200: #a5b4fc,
+    A400: #6366f1,
+    A700: #4338ca,
+    contrast: (
+        50: #1e1b4b,
+        100: #1e1b4b,
+        200: #1e1b4b,
+        300: #1e1b4b,
+        400: #ffffff,
+        500: #ffffff,
+        600: #ffffff,
+        700: #ffffff,
+        800: #ffffff,
+        900: #ffffff,
+        A100: #1e1b4b,
+        A200: #1e1b4b,
+        A400: #ffffff,
+        A700: #ffffff,
+    ),
 );
 
-// The warn palette is optional (defaults to red).
-$student-system-frontend-warn: mat.define-palette(mat.$red-palette);
+$student-system-frontend-primary: mat.define-palette($mosaik-indigo, 600, 400, 800);
+$student-system-frontend-accent: mat.define-palette($mosaik-indigo, 500, 300, 700);
+$student-system-frontend-warn: mat.define-palette(mat.$red-palette, 700);
 
-// Create the theme object. A theme consists of configurations for individual
-// theming systems such as "color" or "typography".
+// IBM Plex Sans Arabic carries Latin letters designed to match its Arabic ones,
+// so mixed Arabic / English medical terms look consistent. letter-spacing stays
+// normal because tracking breaks Arabic letter joins.
+$mosaik-font: "IBM Plex Sans Arabic", "Cairo", "Segoe UI", Tahoma, sans-serif;
+$student-system-frontend-typography: mat.define-typography-config(
+    $font-family: $mosaik-font,
+    $headline-5: mat.define-typography-level(24px, 32px, 600, $letter-spacing: normal),
+    $headline-6: mat.define-typography-level(20px, 28px, 600, $letter-spacing: normal),
+    $subtitle-1: mat.define-typography-level(16px, 24px, 500, $letter-spacing: normal),
+    $subtitle-2: mat.define-typography-level(15px, 22px, 600, $letter-spacing: normal),
+    $body-1: mat.define-typography-level(15px, 24px, 400, $letter-spacing: normal),
+    $body-2: mat.define-typography-level(15px, 22px, 400, $letter-spacing: normal),
+    $caption: mat.define-typography-level(13px, 18px, 400, $letter-spacing: normal),
+    $button: mat.define-typography-level(14px, 20px, 600, $letter-spacing: normal)
+);
+
 $student-system-frontend-theme: mat.define-light-theme(
     (
         color: (
@@ -31,15 +72,34 @@ $student-system-frontend-theme: mat.define-light-theme(
             accent: $student-system-frontend-accent,
             warn: $student-system-frontend-warn,
         ),
-        typography: mat.define-typography-config(),
+        typography: $student-system-frontend-typography,
         density: 0,
     )
 );
 
 // Include theme styles for core and each component used in your app.
-// Alternatively, you can import and @include the theme mixins for each component
-// that you are using.
 @include mat.all-component-themes($student-system-frontend-theme);
+
+// Design tokens used by the dashboard pages
+:root {
+    --mk-bg: #f4f5f9;
+    --mk-surface: #ffffff;
+    --mk-text: #1b2030;
+    --mk-text-soft: #5a6275;
+    --mk-border: #e3e6ee;
+    --mk-accent: #4f46e5;
+    --mk-accent-soft: #eef2ff;
+    --mk-sidebar: #12162b;
+    --mk-radius: 12px;
+    --mk-shadow: 0 1px 2px rgba(20, 24, 45, 0.05), 0 4px 16px rgba(20, 24, 45, 0.06);
+
+    --mdc-filled-button-container-shape: 8px;
+    --mdc-protected-button-container-shape: 8px;
+    --mdc-outlined-button-container-shape: 8px;
+    --mdc-text-button-container-shape: 8px;
+    --mdc-dialog-container-shape: 16px;
+    --mdc-dialog-subhead-weight: 600;
+}
 
 /* You can add global styles to this file, and also import other style files */
 
@@ -49,25 +109,67 @@ body {
 }
 body {
     margin: 0;
-    font-family: Roboto, "Helvetica Neue", sans-serif;
+    font-family: $mosaik-font;
+    font-size: 15px;
+    color: var(--mk-text);
+    background: var(--mk-bg);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
 }
 * {
-    font-family: "Cairo", sans-serif;
-    --mdc-list-list-item-label-text-font: "Cairo", sans-serif;
-    --mat-option-label-text-font: "Cairo", sans-serif;
-    --mat-toolbar-title-text-font: "Cairo", sans-serif;
-    --mdc-snackbar-supporting-text-font: "Cairo", sans-serif;
-    --mdc-dialog-subhead-font: "Cairo", sans-serif;
+    font-family: $mosaik-font;
+    letter-spacing: normal;
+    --mdc-list-list-item-label-text-font: #{$mosaik-font};
+    --mat-option-label-text-font: #{$mosaik-font};
+    --mat-toolbar-title-text-font: #{$mosaik-font};
+    --mdc-snackbar-supporting-text-font: #{$mosaik-font};
+    --mdc-dialog-subhead-font: #{$mosaik-font};
+}
+
+// Native controls used on the AI / restore pages (Material ones are skipped)
+input:not([class*="mat-"]):not([type="checkbox"]):not([type="file"]),
+select:not([class*="mat-"]),
+textarea:not([class*="mat-"]) {
+    font-size: 14px;
+    padding: 7px 10px;
+    color: var(--mk-text);
+    background: var(--mk-surface);
+    border: 1px solid #c9cedb;
+    border-radius: 8px;
+    outline: none;
+    transition:
+        border-color 0.15s,
+        box-shadow 0.15s;
+    &:focus {
+        border-color: var(--mk-accent);
+        box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.18);
+    }
+}
+button:not([class*="mat-"]) {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--mk-text);
+    background: var(--mk-surface);
+    border: 1px solid #c9cedb;
+    border-radius: 8px;
+    transition: background 0.15s;
+    &:hover:not(:disabled) {
+        background: var(--mk-accent-soft);
+    }
+    &:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
 }
 
 .mat-mdc-snack-bar-container {
     &.success-snack-bar {
-        --mdc-snackbar-container-color: #59b259;
+        --mdc-snackbar-container-color: #15803d;
         --mat-snack-bar-button-color: #fff;
         --mdc-snackbar-supporting-text-color: #fff;
     }
     &.error-snack-bar {
-        --mdc-snackbar-container-color: #ec4034;
+        --mdc-snackbar-container-color: #b91c1c;
         --mat-snack-bar-button-color: #fff;
         --mdc-snackbar-supporting-text-color: #fff;
     }
