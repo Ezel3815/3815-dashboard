@@ -89,6 +89,18 @@ const BG_PUBLIC_PATHS = [
                 Green border = will be saved. Click another thumbnail to change,
                 or "Skip" to leave the card alone.
             </p>
+            <div class="prog">
+                <progress [value]="savedIds.size" [max]="savedIds.size + total"></progress>
+                <div class="info">
+                    <b>{{ savedIds.size }}</b> done · <b>{{ total }}</b> left · {{ savedIds.size + total }} in total
+                    ({{ deckId === null ? "all decks" : "this deck" }}, {{ mode === "broken" ? "lost old picture" : "no picture at all" }})
+                </div>
+                <div class="row">
+                    <button (click)="resetProgress()">Reset counter</button>
+                    <span class="small">Cards you skip stay in "left".</span>
+                </div>
+                @if (total === 0) { <p class="info ok">Nothing left here ✓</p> }
+            </div>
         }
         @if (paths.length) {
             <div class="bar">
@@ -189,6 +201,8 @@ const BG_PUBLIC_PATHS = [
             .card.skip { border-color: #bbb; opacity: 0.6; }
             .card.done { border-color: #1565c0; } .card.err { border-color: #c62828; }
             .ok { color: #2e7d32; font-weight: 700; }
+            .prog { display: flex; flex-direction: column; gap: 4px; max-width: 700px; margin: 6px 0 10px; }
+            .prog progress { width: 100%; height: 10px; }
             .flds { font-size: 13px; min-height: 22px; max-height: 96px; overflow: auto; }
             .flds .used { background: #e8f5e9; font-weight: 600; }
             .small { font-size: 11px; color: #666; }
@@ -232,6 +246,7 @@ export class RestoreImagesComponent {
     summary = "";
     doneCount = 0;
     todoCount = 0;
+    savedIds = new Set<number>(); // cards that got their picture saved (remembered in this browser, per deck + mode)
     private bgMods: any[] = [];
     private bgIdx = 0;
 
@@ -259,6 +274,28 @@ export class RestoreImagesComponent {
         this.deckOptions = flat;
     }
 
+    // ---- progress per deck + mode, remembered in this browser ----
+    private progressKey() {
+        return `restore_progress_${this.deckId ?? "all"}_${this.mode}`;
+    }
+    private loadProgress() {
+        this.savedIds = new Set();
+        try {
+            const raw = JSON.parse(localStorage.getItem(this.progressKey()) || "[]");
+            if (Array.isArray(raw)) this.savedIds = new Set<number>(raw);
+        } catch {}
+    }
+    private persistProgress() {
+        try {
+            localStorage.setItem(this.progressKey(), JSON.stringify([...this.savedIds]));
+        } catch {}
+    }
+    resetProgress() {
+        if (!confirm("Reset the done counter for this selection? (Pictures already saved stay saved.)")) return;
+        this.savedIds = new Set();
+        this.persistProgress();
+    }
+
     readyCount() {
         return this.rows.filter((r) => !r.skip && (r.status === "ready" || r.status === "error")).length;
     }
@@ -267,6 +304,7 @@ export class RestoreImagesComponent {
     }
 
     async load(next: boolean) {
+        this.loadProgress();
         const params: any = { mode: this.mode, limit: String(this.limit) };
         if (this.deckId != null) params.deck_id = String(this.deckId);
         if (next && this.nextAfter) params.after = String(this.nextAfter);
@@ -520,6 +558,11 @@ export class RestoreImagesComponent {
         for (const r of todo) {
             await this.process(r);
             this.doneCount++;
+            if (r.status === "done") {
+                this.savedIds.add(r.id);
+                if (this.total !== null && this.total > 0) this.total--; // keep "left" live without waiting for a reload
+                this.persistProgress();
+            }
         }
         const ok = todo.filter((r) => r.status === "done").length;
         this.summary = `Finished: ${ok} of ${todo.length} saved. ${todo.length - ok} failed (red cards - read the message on each).`;
