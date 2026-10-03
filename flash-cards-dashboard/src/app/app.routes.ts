@@ -15,6 +15,7 @@ import { DecksCrudConfig } from "../cruds-configs/decks.crud-config";
 import { CodesCrudConfig } from "../cruds-configs/codes.crud-config";
 import { RestoreImagesComponent } from "../pages/restore-images/restore-images.component";
 import { AiCardImportComponent } from "../pages/ai-card-import/ai-card-import.component";
+import { AiCardEditComponent } from "../pages/ai-card-edit/ai-card-edit.component";
 
 export const routes: Routes = [
     {
@@ -25,6 +26,11 @@ export const routes: Routes = [
     {
         path: "ai-cards",
         component: AiCardImportComponent,
+        canActivate: [AuthGuard],
+    },
+    {
+        path: "ai-cards-edit",
+        component: AiCardEditComponent,
         canActivate: [AuthGuard],
     },
     {
