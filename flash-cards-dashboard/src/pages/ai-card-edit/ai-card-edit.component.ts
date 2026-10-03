@@ -48,6 +48,19 @@ interface Proposal {
             @if (skipNote) { <p class="info">{{ skipNote }}</p> }
         }
         @if (cards.length) {
+            <div class="prog">
+                <progress [value]="doneCount()" [max]="cards.length"></progress>
+                <div class="info">
+                    <b>{{ doneCount() }}</b> done ({{ savedCount() }} saved, {{ keptCount() }} kept as-is)
+                    · <b>{{ cards.length - doneCount() }}</b> left of {{ cards.length }} cards in this deck
+                    @if (proposals.length) { · {{ pendingCount() }} waiting for your approval }
+                </div>
+                <div class="row">
+                    <label class="chk"><input type="checkbox" [(ngModel)]="skipDone" /> Skip cards already done</label>
+                    <button (click)="resetProgress()">Reset progress</button>
+                </div>
+                @if (cards.length - doneCount() === 0) { <p class="info ok">All cards in this deck are done ✓</p> }
+            </div>
             <label class="wide">What should the AI do?
                 <textarea [(ngModel)]="instruction" rows="3" dir="auto"></textarea>
             </label>
@@ -94,7 +107,7 @@ interface Proposal {
                             <button (click)="approveOne(p)" [disabled]="p.status === 'saving' || p.status === 'saved'">
                                 {{ p.status === "saved" ? "✓ Saved" : "Approve" }}
                             </button>
-                            <button (click)="proposals.splice(i, 1)" [disabled]="p.status === 'saving'">Reject</button>
+                            <button (click)="reject(i)" [disabled]="p.status === 'saving'">Reject</button>
                             @if (p.msg) { <span class="small" [class.ok]="p.status === 'saved'">{{ p.msg }}</span> }
                         </div>
                     </div>
@@ -123,6 +136,8 @@ interface Proposal {
             .row { display: flex; gap: 6px; align-items: center; }
             .chk { flex-direction: row !important; align-items: center; gap: 6px !important; font-size: 13px; }
             .prev { background: #f8fafc; border: 1px solid #e2e8f0; }
+            .prog { display: flex; flex-direction: column; gap: 4px; max-width: 700px; margin: 6px 0 10px; }
+            .prog progress { width: 100%; height: 10px; }
             button { cursor: pointer; padding: 6px 10px; }
             .primary { background: var(--mk-accent); color: #fff; border: 0; border-radius: 8px; }
             @media (max-width: 700px) { .cols { grid-template-columns: 1fr; } }
@@ -153,6 +168,9 @@ export class AiCardEditComponent {
     private readonly GEMINI_MODEL = "gemini-3.5-flash-lite";
     private readonly BATCH = 10;
     failedCards = 0;
+    savedIds = new Set<number>(); // cards whose edit was approved and saved
+    keptIds = new Set<number>(); // cards reviewed and left as they are (AI found nothing, or you rejected the change)
+    skipDone = true;
 
     constructor(
         private http: HttpClient,
@@ -231,12 +249,63 @@ export class AiCardEditComponent {
                         this.skipNote = `Example of a skipped card (#${r.id}): type=${r.type}, data keys=${data && typeof data === "object" ? Object.keys(data).join(", ") : typeof data}`;
                 }
             }
+            this.loadProgress();
             this.loaded = true;
         } catch (e: any) {
             this.error = "Could not load cards: " + String(e?.message || e);
         } finally {
             this.busy = false;
         }
+    }
+
+    // ---- progress per deck, remembered in this browser ----
+    private progressKey() {
+        return `ai_edit_progress_${this.deckId}`;
+    }
+    private loadProgress() {
+        this.savedIds = new Set();
+        this.keptIds = new Set();
+        try {
+            const raw = JSON.parse(localStorage.getItem(this.progressKey()) || "null");
+            if (raw) {
+                this.savedIds = new Set<number>(raw.saved ?? []);
+                this.keptIds = new Set<number>(raw.kept ?? []);
+            }
+        } catch {}
+    }
+    private persistProgress() {
+        try {
+            localStorage.setItem(
+                this.progressKey(),
+                JSON.stringify({ saved: [...this.savedIds], kept: [...this.keptIds] }),
+            );
+        } catch {}
+    }
+    isDone(id: number) {
+        return this.savedIds.has(id) || this.keptIds.has(id);
+    }
+    doneCount() {
+        return this.cards.filter((c) => this.isDone(c.id)).length;
+    }
+    savedCount() {
+        return this.cards.filter((c) => this.savedIds.has(c.id)).length;
+    }
+    keptCount() {
+        return this.cards.filter((c) => !this.savedIds.has(c.id) && this.keptIds.has(c.id)).length;
+    }
+    resetProgress() {
+        if (!confirm("Forget which cards are done in this deck?")) return;
+        this.savedIds = new Set();
+        this.keptIds = new Set();
+        this.persistProgress();
+    }
+    reject(i: number) {
+        const p = this.proposals[i];
+        if (p) {
+            this.keptIds.add(p.id);
+            this.persistProgress();
+        }
+        this.proposals.splice(i, 1);
     }
 
     pendingCount() {
@@ -313,7 +382,7 @@ ${JSON.stringify(batch.map((c) => ({ id: c.id, question: c.q, answer: c.a })))}
     }
 
     /** Sends one batch to Gemini. If the answer is cut off or unreadable, retries with smaller batches. */
-    private async processBatch(batch: { id: number; type: string; q: string; a: string; data: any }[]) {
+    private async processBatch(batch: { id: number; type: string; q: string; a: string; data: any }[]): Promise<number[]> {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.GEMINI_MODEL}:generateContent?key=${this.apiKey}`;
         const res = await fetch(url, {
             method: "POST",
@@ -356,12 +425,12 @@ ${JSON.stringify(batch.map((c) => ({ id: c.id, question: c.q, answer: c.a })))}
             // cut off or malformed: split the batch and try again; give up on a single bad card
             if (batch.length > 1) {
                 const mid = Math.ceil(batch.length / 2);
-                await this.processBatch(batch.slice(0, mid));
-                await this.processBatch(batch.slice(mid));
-            } else {
-                this.failedCards++;
+                const first = await this.processBatch(batch.slice(0, mid));
+                const second = await this.processBatch(batch.slice(mid));
+                return [...first, ...second];
             }
-            return;
+            this.failedCards++;
+            return [];
         }
 
         for (const o of out) {
@@ -382,6 +451,7 @@ ${JSON.stringify(batch.map((c) => ({ id: c.id, question: c.q, answer: c.a })))}
                 msg: "",
             });
         }
+        return batch.map((c) => c.id); // these cards were reviewed by the AI
     }
 
     async run() {
@@ -391,10 +461,15 @@ ${JSON.stringify(batch.map((c) => ({ id: c.id, question: c.q, answer: c.a })))}
         this.proposals = [];
         this.failedCards = 0;
         try {
-            for (let i = 0; i < this.cards.length; i += this.BATCH) {
-                const batch = this.cards.slice(i, i + this.BATCH);
-                this.progress = `Working… ${Math.min(i + this.BATCH, this.cards.length)}/${this.cards.length}`;
-                await this.processBatch(batch);
+            const todo = this.skipDone ? this.cards.filter((c) => !this.isDone(c.id)) : this.cards;
+            for (let i = 0; i < todo.length; i += this.BATCH) {
+                const batch = todo.slice(i, i + this.BATCH);
+                this.progress = `Working… ${Math.min(i + this.BATCH, todo.length)}/${todo.length}`;
+                const reviewed = await this.processBatch(batch);
+                // reviewed and the AI had nothing to change -> counts as done
+                for (const id of reviewed)
+                    if (!this.proposals.some((p) => p.id === id)) this.keptIds.add(id);
+                this.persistProgress();
             }
             this.ran = true;
             if (this.failedCards)
@@ -426,6 +501,9 @@ ${JSON.stringify(batch.map((c) => ({ id: c.id, question: c.q, answer: c.a })))}
             });
             if (!res.ok) throw new Error(`save failed (${res.status})`);
             p.status = "saved";
+            this.savedIds.add(p.id);
+            this.keptIds.delete(p.id);
+            this.persistProgress();
         } catch (e: any) {
             p.status = "error";
             p.msg = String(e?.message || e);
