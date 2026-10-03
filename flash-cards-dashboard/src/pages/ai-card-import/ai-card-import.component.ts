@@ -106,7 +106,7 @@ export class AiCardImportComponent {
     error = "";
     drafts: DraftCard[] = [];
 
-    private readonly GEMINI_MODEL = "gemini-2.0-flash-lite";
+    private readonly GEMINI_MODEL = "gemini-3.5-flash-lite";
     private readonly PROMPT = `
 You are helping build flashcards for a medical-education app from the attached document/image.
 Read all the content and extract the important, testable facts as flashcards.
