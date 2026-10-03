@@ -45,6 +45,13 @@ interface Proposal {
         @if (loaded) {
             <p class="info">{{ cards.length }} cards loaded{{ skipped ? " (" + skipped + " skipped: not plain front/back text)" : "" }}.</p>
             @if (skipNote) { <p class="info">{{ skipNote }}</p> }
+            @if (samples) {
+                <details open>
+                    <summary class="small">Raw card samples (copy this and send it to Claude)</summary>
+                    <textarea [value]="samples" readonly rows="12" style="width:100%;max-width:700px;font-size:11px;font-family:monospace" (focus)="$any($event.target).select()"></textarea>
+                    <button (click)="copySamples()">Copy</button>
+                </details>
+            }
         }
         @if (cards.length) {
             <label class="wide">What should the AI do?
@@ -125,6 +132,7 @@ export class AiCardEditComponent {
     skipped = 0;
     loaded = false;
     skipNote = "";
+    samples = "";
     instruction =
         "Fix spelling and grammar, make each question clear and atomic (one fact per card), and make the answer short and consistent in style. Do not change the meaning or the language of a card.";
     busy = false;
@@ -188,6 +196,7 @@ export class AiCardEditComponent {
         this.ran = false;
         this.loaded = false;
         this.skipNote = "";
+        this.samples = "";
         this.cards = [];
         try {
             const res = await fetch(`${ENV.BASE_URL}/cards/${this.deckId}`, {
@@ -213,12 +222,39 @@ export class AiCardEditComponent {
                         this.skipNote = `Example of a skipped card (#${r.id}): type=${r.type}, data keys=${data && typeof data === "object" ? Object.keys(data).join(", ") : typeof data}`;
                 }
             }
+            this.samples = this.collectSamples(rows);
             this.loaded = true;
         } catch (e: any) {
             this.error = "Could not load cards: " + String(e?.message || e);
         } finally {
             this.busy = false;
         }
+    }
+
+    // Picks example cards (one per type, plus ones that look coloured) so the real data format can be seen.
+    private collectSamples(rows: any[]): string {
+        const out: any[] = [];
+        const seenTypes = new Set<string>();
+        let colored = 0;
+        for (const r of rows) {
+            let data = r.data;
+            for (let n = 0; n < 3 && typeof data === "string"; n++) {
+                try { data = JSON.parse(data); } catch { break; }
+            }
+            const looksColored = /colou?r|background|bg|style|#[0-9a-f]{3,8}\b|rgb/i.test(JSON.stringify(data));
+            const newType = !seenTypes.has(r.type);
+            if (newType || (looksColored && colored < 2)) {
+                seenTypes.add(r.type);
+                if (looksColored && !newType) colored++;
+                out.push({ id: r.id, type: r.type, data });
+            }
+            if (out.length >= 6) break;
+        }
+        return JSON.stringify(out, null, 1);
+    }
+
+    async copySamples() {
+        try { await navigator.clipboard.writeText(this.samples); } catch {}
     }
 
     pendingCount() {
