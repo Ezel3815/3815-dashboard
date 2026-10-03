@@ -41,8 +41,12 @@ interface Proposal {
             <button (click)="loadCards()" [disabled]="!deckId || busy">Load cards</button>
         </div>
 
-        @if (cards.length) {
+        @if (busy && !progress) { <p class="info">Loading cards… (the server may take up to a minute to wake up)</p> }
+        @if (loaded) {
             <p class="info">{{ cards.length }} cards loaded{{ skipped ? " (" + skipped + " skipped: not plain front/back text)" : "" }}.</p>
+            @if (skipNote) { <p class="info">{{ skipNote }}</p> }
+        }
+        @if (cards.length) {
             <label class="wide">What should the AI do?
                 <textarea [(ngModel)]="instruction" rows="3" dir="auto"></textarea>
             </label>
@@ -119,6 +123,8 @@ export class AiCardEditComponent {
     deckSearch = "";
     cards: { id: number; type: string; q: string; a: string; data: any }[] = [];
     skipped = 0;
+    loaded = false;
+    skipNote = "";
     instruction =
         "Fix spelling and grammar, make each question clear and atomic (one fact per card), and make the answer short and consistent in style. Do not change the meaning or the language of a card.";
     busy = false;
@@ -148,9 +154,15 @@ export class AiCardEditComponent {
     }
 
     async loadDecks() {
-        const roots: any[] = await firstValueFrom(
-            this.http.get<any[]>(`${ENV.BASE_URL}/decks/hierarchy`),
-        );
+        let roots: any[];
+        try {
+            roots = await firstValueFrom(
+                this.http.get<any[]>(`${ENV.BASE_URL}/decks/hierarchy`),
+            );
+        } catch (e: any) {
+            this.error = "Could not load decks: " + String(e?.message || e);
+            return;
+        }
         const flat: { id: number; label: string; path: string }[] = [];
         const walk = (d: any, trail: string[]) => {
             if (d.by_admin === false) return; // hide decks created by regular users
@@ -174,6 +186,9 @@ export class AiCardEditComponent {
         this.error = "";
         this.proposals = [];
         this.ran = false;
+        this.loaded = false;
+        this.skipNote = "";
+        this.cards = [];
         try {
             const res = await fetch(`${ENV.BASE_URL}/cards/${this.deckId}`, {
                 headers: { Authorization: `${this.auth.getToken()}` },
@@ -184,15 +199,21 @@ export class AiCardEditComponent {
             this.skipped = 0;
             for (const r of rows) {
                 let data = r.data;
-                if (typeof data === "string") {
+                // data may be stored as a JSON string, sometimes stringified twice
+                for (let n = 0; n < 3 && typeof data === "string"; n++) {
                     try { data = JSON.parse(data); } catch { data = null; }
                 }
                 const q = data?.front?.text;
                 const a = data?.back?.text;
-                if (r.type === "BASIC" && typeof q === "string" && typeof a === "string") {
+                if (String(r.type).toUpperCase() === "BASIC" && typeof q === "string" && typeof a === "string") {
                     this.cards.push({ id: r.id, type: r.type, q, a, data });
-                } else this.skipped++;
+                } else {
+                    this.skipped++;
+                    if (!this.skipNote)
+                        this.skipNote = `Example of a skipped card (#${r.id}): type=${r.type}, data keys=${data && typeof data === "object" ? Object.keys(data).join(", ") : typeof data}`;
+                }
             }
+            this.loaded = true;
         } catch (e: any) {
             this.error = "Could not load cards: " + String(e?.message || e);
         } finally {
