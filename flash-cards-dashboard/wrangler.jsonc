@@ -1,0 +1,8 @@
+{
+    "name": "soalix-dashboard",
+    "compatibility_date": "2025-04-23",
+    "assets": {
+        "directory": "./dist/student-system-frontend/browser",
+        "not_found_handling": "single-page-application"
+    }
+}
