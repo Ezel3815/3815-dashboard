@@ -23,11 +23,14 @@ interface DraftCard {
             <label>Gemini API key (free, from aistudio.google.com)
                 <input [(ngModel)]="apiKey" (ngModelChange)="saveKey()" type="password" style="width:260px" />
             </label>
+            <label>Search deck by name
+                <input [(ngModel)]="deckSearch" placeholder="type to filter…" style="width:180px" dir="auto" />
+            </label>
             <label>Deck
                 <select [(ngModel)]="deckId" style="min-width:220px" dir="rtl">
                     <option [ngValue]="null">Choose a deck…</option>
-                    @for (d of deckOptions; track d.id) {
-                        <option [ngValue]="d.id">{{ d.label }}</option>
+                    @for (d of filteredDecks(); track d.id) {
+                        <option [ngValue]="d.id">{{ deckSearch ? d.path : d.label }}</option>
                     }
                 </select>
             </label>
@@ -94,7 +97,8 @@ interface DraftCard {
 export class AiCardImportComponent {
     apiKey = "";
     deckId: number | null = null;
-    deckOptions: { id: number; label: string }[] = [];
+    deckOptions: { id: number; label: string; path: string }[] = [];
+    deckSearch = "";
     file: File | null = null;
     busy = false;
     saving = false;
@@ -135,13 +139,21 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
         const roots: any[] = await firstValueFrom(
             this.http.get<any[]>(`${ENV.BASE_URL}/decks/hierarchy`),
         );
-        const flat: { id: number; label: string }[] = [];
-        const walk = (d: any, depth: number) => {
-            flat.push({ id: d.id, label: "— ".repeat(depth) + d.title });
-            for (const c of d.children ?? []) walk(c, depth + 1);
+        const flat: { id: number; label: string; path: string }[] = [];
+        const walk = (d: any, trail: string[]) => {
+            if (d.by_admin === false) return; // hide decks created by regular users
+            const names = [...trail, d.title];
+            flat.push({ id: d.id, label: "— ".repeat(trail.length) + d.title, path: names.join(" › ") });
+            for (const c of d.children ?? []) walk(c, names);
         };
-        for (const d of roots ?? []) walk(d, 0);
+        for (const d of roots ?? []) walk(d, []);
         this.deckOptions = flat;
+    }
+
+    filteredDecks() {
+        const q = this.deckSearch.trim().toLowerCase();
+        if (!q) return this.deckOptions;
+        return this.deckOptions.filter((d) => d.id === this.deckId || d.path.toLowerCase().includes(q));
     }
 
     onFile(e: Event) {
