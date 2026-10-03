@@ -91,22 +91,23 @@ interface Proposal {
     `,
     styles: [
         `
+            :host { display: block; padding: 8px 40px 32px; }
             .bar { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px; }
             .bar label, .wide { display: flex; flex-direction: column; font-size: 12px; gap: 2px; }
             .wide textarea { width: 100%; max-width: 700px; }
-            .info { font-size: 13px; } .err-text { color: #c62828; font-size: 13px; }
+            .info { font-size: 13px; } .err-text { color: #b91c1c; font-size: 13px; }
             .actions { display: flex; gap: 12px; align-items: center; padding: 8px 0; }
             .list { display: flex; flex-direction: column; gap: 10px; }
-            .item { border: 3px solid #90caf9; border-radius: 8px; padding: 8px; background: #fff; display: flex; flex-direction: column; gap: 6px; }
-            .item.done { border-color: #1565c0; } .item.err { border-color: #c62828; }
+            .item { border: 1px solid var(--mk-border); border-radius: var(--mk-radius); box-shadow: var(--mk-shadow); padding: 8px; background: #fff; display: flex; flex-direction: column; gap: 6px; }
+            .item.done { border-color: #15803d; } .item.err { border-color: #b91c1c; }
             .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
             .col { display: flex; flex-direction: column; gap: 4px; }
             .box { font-size: 13px; padding: 6px; border-radius: 4px; white-space: pre-wrap; }
-            .old .box { background: #ffebee; } .new textarea { width: 100%; font-size: 13px; background: #e8f5e9; }
-            .small { font-size: 11px; color: #666; } .ok { color: #2e7d32; font-weight: 700; }
+            .old .box { background: #fef2f2; } .new textarea { width: 100%; font-size: 13px; background: #f0fdf4; }
+            .small { font-size: 11px; color: var(--mk-text-soft); } .ok { color: #15803d; font-weight: 700; }
             .row { display: flex; gap: 6px; align-items: center; }
             button { cursor: pointer; padding: 6px 10px; }
-            .primary { background: #43a047; color: #fff; border: 0; border-radius: 4px; }
+            .primary { background: var(--mk-accent); color: #fff; border: 0; border-radius: 8px; }
             @media (max-width: 700px) { .cols { grid-template-columns: 1fr; } }
         `,
     ],
