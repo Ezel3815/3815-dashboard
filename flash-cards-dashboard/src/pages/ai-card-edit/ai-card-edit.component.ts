@@ -6,6 +6,7 @@ import { DomSanitizer, SafeHtml } from "@angular/platform-browser";
 import { firstValueFrom } from "rxjs";
 import { ENV } from "../../environments/environment";
 import { AuthService } from "../../services/http-services/auth.service";
+import { CardEditorComponent } from "../../components/card-editor/card-editor.component";
 
 interface Proposal {
     id: number;
@@ -22,7 +23,7 @@ interface Proposal {
 @Component({
     selector: "app-ai-card-edit",
     standalone: true,
-    imports: [CommonModule, FormsModule],
+    imports: [CommonModule, FormsModule, CardEditorComponent],
     template: `
         <div class="bar">
             <label>Gemini API key
@@ -95,12 +96,16 @@ interface Proposal {
                                 <div class="box" dir="auto"><b>Back:</b> <span [innerHTML]="html(p.oldA)"></span></div>
                             </div>
                             <div class="col new">
-                                <div class="small">New (editable)</div>
-                                <textarea [(ngModel)]="p.newQ" rows="3" dir="auto"></textarea>
-                                <textarea [(ngModel)]="p.newA" rows="3" dir="auto"></textarea>
-                                <div class="small">Preview</div>
-                                <div class="box prev" dir="auto"><b>Front:</b> <span [innerHTML]="html(p.newQ)"></span></div>
-                                <div class="box prev" dir="auto"><b>Back:</b> <span [innerHTML]="html(p.newA)"></span></div>
+                                <div class="small">New: edit it, format it, or ask the AI to revise it</div>
+                                <app-card-editor
+                                    [(question)]="p.newQ"
+                                    [(answer)]="p.newA"
+                                    [apiKey]="apiKey"
+                                    [model]="modelName"
+                                    [mainColor]="mainColor"
+                                    [hiColor]="hiColor"
+                                    [disabled]="p.status === 'saving' || p.status === 'saved'"
+                                ></app-card-editor>
                             </div>
                         </div>
                         <div class="row">
@@ -128,7 +133,7 @@ interface Proposal {
             .list { display: flex; flex-direction: column; gap: 10px; }
             .item { border: 1px solid var(--mk-border); border-radius: var(--mk-radius); box-shadow: var(--mk-shadow); padding: 8px; background: #fff; display: flex; flex-direction: column; gap: 6px; }
             .item.done { border-color: #15803d; } .item.err { border-color: #b91c1c; }
-            .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+            .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 10px; }
             .col { display: flex; flex-direction: column; gap: 4px; }
             .box { font-size: 13px; padding: 6px; border-radius: 4px; white-space: pre-wrap; }
             .old .box { background: #fef2f2; } .new textarea { width: 100%; font-size: 13px; background: #f0fdf4; }
@@ -166,6 +171,9 @@ export class AiCardEditComponent {
     proposals: Proposal[] = [];
 
     private readonly GEMINI_MODEL = "gemini-3.5-flash-lite";
+    get modelName() {
+        return this.GEMINI_MODEL;
+    }
     private readonly BATCH = 10;
     failedCards = 0;
     savedIds = new Set<number>(); // cards whose edit was approved and saved
