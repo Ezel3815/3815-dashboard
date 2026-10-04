@@ -3,7 +3,7 @@ import { Injectable } from "@angular/core";
 import { TableColumn } from "../../models/table-request.model";
 import { MatDialog } from "@angular/material/dialog";
 import { ENV } from "../../environments/environment";
-import { Observable, map } from "rxjs";
+import { Observable, firstValueFrom, map } from "rxjs";
 import { ObjectToHttpParams } from "../../utils/http.utils";
 
 @Injectable({ providedIn: "root" })
@@ -32,6 +32,17 @@ export class DecksService {
                     data: (res?.data ?? []).filter((d: any) => d.by_admin !== false),
                 })),
             );
+    }
+
+    // every admin deck, across all pages
+    async readAll(): Promise<any[]> {
+        const all: any[] = [];
+        for (let page = 0; page < 500; page++) {
+            const res = await firstValueFrom(this.read(page));
+            all.push(...(res?.data ?? []));
+            if ((page + 1) * 15 >= (res?.count ?? 0)) break;
+        }
+        return all;
     }
 
     create(data: any): Observable<any> {
