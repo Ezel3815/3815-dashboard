@@ -88,3 +88,9 @@
     color: var(--mk-text);
     box-shadow: inset 3px 0 0 var(--mk-accent);
 }
+
+.bulk-cell {
+    width: 56px;
+    padding-left: 12px !important;
+    padding-right: 0 !important;
+}
