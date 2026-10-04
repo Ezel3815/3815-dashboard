@@ -93,11 +93,13 @@ interface DraftCard {
                 <mat-spinner diameter="28"></mat-spinner>
                 <div>
                     <b>The AI is reading your file and writing cards…</b>
-                    <div class="small">{{ elapsed }}s · large PDFs can take up to a minute. Keep this page open.</div>
+                    @if (progress) { <div class="small"><b>{{ progress }}</b></div> }
+                    <div class="small">{{ elapsed }}s · big requests run in batches and can take a few minutes. Keep this page open.</div>
                 </div>
             </div>
         }
 
+        @if (notice) { <p class="info">{{ notice }}</p> }
         @if (error) {
             <p class="warn">{{ error }}</p>
         }
@@ -177,6 +179,9 @@ export class AiCardImportComponent {
     hiColor = "#673ab7";
     cardCount: number | null = null;
     elapsed = 0;
+    progress = "";
+    notice = "";
+    private readonly BATCH = 25;
     private timer: any;
 
     private readonly GEMINI_MODEL = "gemini-3.5-flash-lite";
@@ -228,13 +233,23 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
         } catch {}
     }
 
-    private buildPrompt() {
+    private plain(html: string) {
+        return (html ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    }
+
+    // want = cards to ask for in THIS request (0 = let the AI decide), existing = cards already made
+    private buildPrompt(want = 0, existing: string[] = [], batch = 1, target = 0) {
         const parts = [this.PROMPT];
-        const n = Math.floor(Number(this.cardCount));
-        if (n > 0) {
+        if (want > 0) {
             parts.push(
-                `Create exactly ${n} flashcards, choosing the most important testable facts. If the material truly contains fewer, return fewer. Never invent facts.`,
+                `Create exactly ${want} NEW flashcards in this request (the overall goal is ${target} cards from this material${batch > 1 ? `; this is batch ${batch}` : ""}). Cover different facts from the cards already created. If the material has no more testable facts, return fewer or an empty array []. Never invent facts and never pad with trivial cards.`,
             );
+            if (existing.length) {
+                parts.push(
+                    "Already created (do NOT repeat or rephrase these):\n" +
+                        existing.map((q) => "- " + q.slice(0, 90)).join("\n"),
+                );
+            }
         }
         if (this.colorize) {
             parts.push(
@@ -299,54 +314,114 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
         });
     }
 
-    async extract() {
-        if (!this.file) return;
-        this.busy = true;
-        this.error = "";
-        this.elapsed = 0;
-        this.timer = setInterval(() => this.elapsed++, 1000);
+    private parseCards(raw: string): { question: string; answer: string; suggested_deck?: string }[] {
+        const cleaned = raw.replace(/```json|```/g, "").trim();
         try {
-            const base64 = await this.fileToBase64(this.file);
-            const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.GEMINI_MODEL}:generateContent?key=${this.apiKey}`;
+            const v = JSON.parse(cleaned);
+            return Array.isArray(v) ? v : [];
+        } catch {}
+        // answer was cut off: keep every complete card before the break
+        const end = cleaned.lastIndexOf("}");
+        if (end > 0) {
+            try {
+                const v = JSON.parse(cleaned.slice(0, end + 1).replace(/,\s*$/, "") + "]");
+                if (Array.isArray(v)) return v;
+            } catch {}
+        }
+        throw new Error("The AI returned an unreadable answer. Try again.");
+    }
+
+    private async callGemini(base64: string, mime: string, prompt: string) {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.GEMINI_MODEL}:generateContent?key=${this.apiKey}`;
+        for (let attempt = 0; ; attempt++) {
             const res = await fetch(url, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
-                    contents: [
-                        {
-                            parts: [
-                                { text: this.buildPrompt() },
-                                { inline_data: { mime_type: this.file.type, data: base64 } },
-                            ],
-                        },
-                    ],
-                    generationConfig: { temperature: 0.2 },
+                    contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: base64 } }] }],
+                    generationConfig: { temperature: 0.2, maxOutputTokens: 8192, responseMimeType: "application/json" },
                 }),
             });
             const json = await res.json();
-            if (!res.ok) throw new Error(json?.error?.message || `Gemini error ${res.status}`);
+            if (res.ok) {
+                const raw = (json?.candidates?.[0]?.content?.parts ?? []).map((x: any) => x?.text ?? "").join("");
+                return this.parseCards(raw);
+            }
+            // busy / rate limited: wait and retry twice
+            if ([429, 500, 503].includes(res.status) && attempt < 2) {
+                await new Promise((r) => setTimeout(r, 8000));
+                continue;
+            }
+            throw new Error(json?.error?.message || `Gemini error ${res.status}`);
+        }
+    }
 
-            const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-            const cleaned = rawText.replace(/```json|```/g, "").trim();
-            let cards: { question: string; answer: string; suggested_deck?: string }[] = JSON.parse(cleaned);
-            const limit = Math.floor(Number(this.cardCount));
-            if (limit > 0) cards = cards.slice(0, limit); // never more than requested
+    async extract() {
+        if (!this.file) return;
+        this.busy = true;
+        this.error = "";
+        this.notice = "";
+        this.progress = "";
+        this.elapsed = 0;
+        this.timer = setInterval(() => this.elapsed++, 1000);
+        const target = Math.floor(Number(this.cardCount)) || 0;
+        let made = 0;
+        try {
+            const base64 = await this.fileToBase64(this.file);
+            const mime = this.file.type;
+            const seen = new Set(this.drafts.map((d) => this.plain(d.question).toLowerCase()));
+            const asked: string[] = [];
 
-            this.drafts = [
-                ...this.drafts,
-                ...cards.map((c) => ({
-                    question: this.colorize ? cleanCardHtml(c.question) : c.question,
-                    answer: this.colorize ? cleanCardHtml(c.answer) : c.answer,
-                    suggested_deck: c.suggested_deck ?? "",
-                    status: "pending" as const,
-                    msg: "",
-                })),
-            ];
+            const addCards = (cards: { question: string; answer: string; suggested_deck?: string }[], max: number) => {
+                const fresh: DraftCard[] = [];
+                for (const c of cards) {
+                    if (fresh.length >= max) break;
+                    if (typeof c?.question !== "string" || typeof c?.answer !== "string") continue;
+                    const key = this.plain(c.question).toLowerCase();
+                    if (!key || seen.has(key)) continue; // skip repeats
+                    seen.add(key);
+                    asked.push(this.plain(c.question));
+                    fresh.push({
+                        question: this.colorize ? cleanCardHtml(c.question) : c.question,
+                        answer: this.colorize ? cleanCardHtml(c.answer) : c.answer,
+                        suggested_deck: c.suggested_deck ?? "",
+                        status: "pending" as const,
+                        msg: "",
+                    });
+                }
+                this.drafts = [...this.drafts, ...fresh];
+                return fresh.length;
+            };
+
+            if (target > 0) {
+                // big requests are split into batches so the AI never stops early
+                const batches = Math.ceil(target / this.BATCH);
+                let round = 0;
+                let empty = 0;
+                while (made < target && empty < 2 && round < batches + 4) {
+                    round++;
+                    const want = Math.min(this.BATCH, target - made);
+                    this.progress = `Batch ${Math.min(round, batches)} of ${batches} · ${made}/${target} cards`;
+                    const cards = await this.callGemini(base64, mime, this.buildPrompt(want, asked, round, target));
+                    const n = addCards(cards, want);
+                    made += n;
+                    empty = n === 0 ? empty + 1 : 0;
+                }
+                if (made < target) {
+                    this.notice = `Made ${made} of ${target} cards. The material doesn't seem to have more facts worth a card.`;
+                }
+            } else {
+                made = addCards(await this.callGemini(base64, mime, this.buildPrompt()), Infinity);
+            }
             this.file = null;
         } catch (e: any) {
-            this.error = "Extraction failed: " + String(e?.message || e);
+            this.error =
+                (made > 0 ? `Stopped after ${made} cards (they are kept below). ` : "") +
+                "Extraction failed: " +
+                String(e?.message || e);
         } finally {
             clearInterval(this.timer);
+            this.progress = "";
             this.busy = false;
         }
     }
