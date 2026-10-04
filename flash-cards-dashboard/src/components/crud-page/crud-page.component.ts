@@ -4,7 +4,7 @@ import { TranslatePipe } from "../../pipes/translate.pipe";
 import { FormComponent } from "../form/form.component";
 import { MatToolbarModule } from "@angular/material/toolbar";
 import { MatButtonModule } from "@angular/material/button";
-import { BaseCrudConfig } from "../../cruds-configs/base-crud-config.model";
+import { BaseCrudConfig, BulkAction } from "../../cruds-configs/base-crud-config.model";
 import { NgFor, NgIf } from "@angular/common";
 import { MatIconModule } from "@angular/material/icon";
 
@@ -25,5 +25,18 @@ import { MatIconModule } from "@angular/material/icon";
     styleUrl: "./crud-page.component.scss",
 })
 export class CrudPageComponent {
+    selectedRows: any[] = [];
+    busy = false;
+
     constructor(public config: BaseCrudConfig) {}
+
+    async runBulk(action: BulkAction) {
+        if (!this.selectedRows.length || this.busy) return;
+        this.busy = true;
+        try {
+            await action.action([...this.selectedRows]);
+        } finally {
+            this.busy = false;
+        }
+    }
 }
