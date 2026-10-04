@@ -1,6 +1,8 @@
 import { Validators } from "@angular/forms";
 import { MatDialog } from "@angular/material/dialog";
-import { BaseCrudConfig } from "./base-crud-config.model";
+import { BaseCrudConfig, BulkAction } from "./base-crud-config.model";
+import { MatSnackBar } from "@angular/material/snack-bar";
+import { firstValueFrom } from "rxjs";
 import { SchoolClassesService } from "../services/http-services/school-classes.service";
 import { FieldType, Form } from "../models/form.model";
 import { ControlButtonConfig } from "../models/control-button-config.model";
@@ -26,6 +28,7 @@ export class DecksCrudConfig implements BaseCrudConfig {
     constructor(
         private dialog: MatDialog,
         private decksService: DecksService,
+        private snackBar: MatSnackBar,
     ) {}
 
     title = "Decks";
@@ -64,6 +67,28 @@ export class DecksCrudConfig implements BaseCrudConfig {
     tableControls: ControlButtonConfig[] = [
         { icon: "edit_square", action: (row: any) => this.onUpdate(row) },
         { icon: "delete", action: (row: any) => this.onDelete(row) },
+    ];
+
+    // In the backend, public = true means the deck is LOCKED (private): regular
+    // users can only open it after linking it with a code. The table column
+    // "Locked" shows this flag. So: public deck = flag false, private = flag true.
+    bulkActions: BulkAction[] = [
+        {
+            title: "Make public",
+            icon: "lock_open",
+            action: (rows) => this.bulkSetPrivate(rows, false),
+        },
+        {
+            title: "Make private",
+            icon: "lock",
+            action: (rows) => this.bulkSetPrivate(rows, true),
+        },
+        {
+            title: "Delete",
+            icon: "delete",
+            danger: true,
+            action: (rows) => this.bulkDelete(rows),
+        },
     ];
 
     requestFunction: TableDataRequestFunction = (
@@ -176,5 +201,74 @@ export class DecksCrudConfig implements BaseCrudConfig {
                     window.location.reload();
                 });
         });
+    }
+
+    private titles(rows: any[]) {
+        const names = rows.slice(0, 5).map((r) => r.title ?? r.id);
+        return names.join("، ") + (rows.length > 5 ? " …" : "");
+    }
+
+    private async confirm(title: string, description: string, verifyText?: string) {
+        const ref = this.dialog.open(DialogConfirmationComponent, {
+            data: { title, description, verifyText },
+        });
+        return !!(await firstValueFrom(ref.afterClosed()));
+    }
+
+    private async runBulkWork(rows: any[], verb: string, work: (row: any) => Promise<any>) {
+        let ok = 0;
+        const failed: string[] = [];
+        for (const row of rows) {
+            try {
+                await work(row);
+                ok++;
+            } catch {
+                failed.push(String(row.title ?? row.id));
+            }
+        }
+        const msg = failed.length
+            ? `${verb}: ${ok} done, ${failed.length} failed (${failed.slice(0, 3).join(", ")}${failed.length > 3 ? "…" : ""})`
+            : `${verb}: ${ok} deck${ok == 1 ? "" : "s"} done`;
+        this.snackBar.open(msg, "Close", {
+            duration: 6000,
+            panelClass: [failed.length ? "error-snack-bar" : "success-snack-bar"],
+        });
+        setTimeout(() => window.location.reload(), failed.length ? 3500 : 1200);
+    }
+
+    async bulkSetPrivate(rows: any[], makePrivate: boolean) {
+        const word = makePrivate ? "private (locked, needs a code)" : "public (open to everyone)";
+        const ok = await this.confirm(
+            makePrivate ? "Make private" : "Make public",
+            `Make ${rows.length} deck${rows.length == 1 ? "" : "s"} ${word}? ${this.titles(rows)}`,
+        );
+        if (!ok) return;
+        await this.runBulkWork(rows, makePrivate ? "Made private" : "Made public", (row) =>
+            firstValueFrom(this.decksService.update(row.id, { public: makePrivate })),
+        );
+    }
+
+    async bulkDelete(rows: any[]) {
+        const ok = await this.confirm(
+            "Delete decks",
+            `This permanently deletes ${rows.length} deck${rows.length == 1 ? "" : "s"} and ALL their cards. It cannot be undone. (${this.titles(rows)}) Type DELETE to confirm.`,
+            "DELETE",
+        );
+        if (!ok) return;
+
+        // delete sub-decks before the packages that contain them
+        const remaining = [...rows];
+        const ordered: any[] = [];
+        while (remaining.length) {
+            const leaves = remaining.filter(
+                (r) => !remaining.some((o) => (o.parent_id ?? o.parent?.id) === r.id),
+            );
+            const next = leaves.length ? leaves : [...remaining];
+            ordered.push(...next);
+            for (const n of next) remaining.splice(remaining.indexOf(n), 1);
+        }
+        await this.runBulkWork(ordered, "Deleted", (row) =>
+            firstValueFrom(this.decksService.delete(row.id)),
+        );
     }
 }
