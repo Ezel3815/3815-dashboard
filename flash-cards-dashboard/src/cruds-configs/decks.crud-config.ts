@@ -1,13 +1,16 @@
 import { Validators } from "@angular/forms";
 import { MatDialog } from "@angular/material/dialog";
 import { BaseCrudConfig, BulkAction } from "./base-crud-config.model";
-import { MatSnackBar } from "@angular/material/snack-bar";
 import { firstValueFrom } from "rxjs";
 import { SchoolClassesService } from "../services/http-services/school-classes.service";
 import { FieldType, Form } from "../models/form.model";
 import { ControlButtonConfig } from "../models/control-button-config.model";
 import { DialogFormComponent } from "../components/dialog-form/dialog-form.component";
 import { DialogConfirmationComponent } from "../components/dialog-confirmation/dialog-confirmation.component";
+import {
+    BulkProgressState,
+    DialogBulkProgressComponent,
+} from "../components/dialog-bulk-progress/dialog-bulk-progress.component";
 import {
     ColumnType,
     FilteringOptions,
@@ -28,7 +31,6 @@ export class DecksCrudConfig implements BaseCrudConfig {
     constructor(
         private dialog: MatDialog,
         private decksService: DecksService,
-        private snackBar: MatSnackBar,
     ) {}
 
     title = "Decks";
@@ -215,25 +217,43 @@ export class DecksCrudConfig implements BaseCrudConfig {
         return !!(await firstValueFrom(ref.afterClosed()));
     }
 
-    private async runBulkWork(rows: any[], verb: string, work: (row: any) => Promise<any>) {
-        let ok = 0;
-        const failed: string[] = [];
-        for (const row of rows) {
+    private errorText(e: any): string {
+        const m = e?.error?.message ?? e?.message ?? "Unknown error";
+        return Array.isArray(m) ? m.join(", ") : String(m);
+    }
+
+    // Shows a live progress window: each deck goes Waiting -> In progress -> Done / Failed.
+    private async runBulkWork(
+        rows: any[],
+        title: string,
+        work: (row: any) => Promise<any>,
+    ) {
+        const state: BulkProgressState = {
+            title,
+            finished: false,
+            items: rows.map((r) => ({
+                label: String(r.title ?? r.id),
+                status: "pending" as const,
+            })),
+        };
+        const ref = this.dialog.open(DialogBulkProgressComponent, {
+            data: state,
+            disableClose: true,
+        });
+        for (let i = 0; i < rows.length; i++) {
+            state.items[i].status = "running";
             try {
-                await work(row);
-                ok++;
-            } catch {
-                failed.push(String(row.title ?? row.id));
+                await work(rows[i]);
+                state.items[i].status = "done";
+            } catch (e) {
+                state.items[i].status = "failed";
+                state.items[i].error = this.errorText(e);
             }
         }
-        const msg = failed.length
-            ? `${verb}: ${ok} done, ${failed.length} failed (${failed.slice(0, 3).join(", ")}${failed.length > 3 ? "…" : ""})`
-            : `${verb}: ${ok} deck${ok == 1 ? "" : "s"} done`;
-        this.snackBar.open(msg, "Close", {
-            duration: 6000,
-            panelClass: [failed.length ? "error-snack-bar" : "success-snack-bar"],
-        });
-        setTimeout(() => window.location.reload(), failed.length ? 3500 : 1200);
+        state.finished = true;
+        // refresh the table once the person closes the progress window
+        await firstValueFrom(ref.afterClosed());
+        window.location.reload();
     }
 
     async bulkSetPrivate(rows: any[], makePrivate: boolean) {
@@ -243,7 +263,7 @@ export class DecksCrudConfig implements BaseCrudConfig {
             `Make ${rows.length} deck${rows.length == 1 ? "" : "s"} ${word}? ${this.titles(rows)}`,
         );
         if (!ok) return;
-        await this.runBulkWork(rows, makePrivate ? "Made private" : "Made public", (row) =>
+        await this.runBulkWork(rows, makePrivate ? "Making decks private" : "Making decks public", (row) =>
             firstValueFrom(this.decksService.update(row.id, { public: makePrivate })),
         );
     }
@@ -267,7 +287,7 @@ export class DecksCrudConfig implements BaseCrudConfig {
             ordered.push(...next);
             for (const n of next) remaining.splice(remaining.indexOf(n), 1);
         }
-        await this.runBulkWork(ordered, "Deleted", (row) =>
+        await this.runBulkWork(ordered, "Deleting decks", (row) =>
             firstValueFrom(this.decksService.delete(row.id)),
         );
     }
