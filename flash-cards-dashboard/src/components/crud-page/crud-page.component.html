@@ -29,7 +29,27 @@
         </div>
     </div>
 
+    <div class="bulk-bar" *ngIf="selectedRows.length">
+        <span class="count">{{ selectedRows.length }} selected</span>
+        <button
+            *ngFor="let action of config.bulkActions"
+            mat-stroked-button
+            [class.danger]="action.danger"
+            [disabled]="busy"
+            (click)="runBulk(action)"
+        >
+            <mat-icon
+                class="material-symbols-outlined"
+                [fontIcon]="action.icon"
+                >{{ action.icon }}</mat-icon
+            >
+            {{ action.title }}
+        </button>
+    </div>
+
     <app-table
+        [bulk]="!!config.bulkActions?.length"
+        (bulkChange)="selectedRows = $event"
         [columns]="config.columns"
         [requestFunction]="config.requestFunction"
         [filters]="config.filters"
