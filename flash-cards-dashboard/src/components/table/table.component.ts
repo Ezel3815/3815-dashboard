@@ -51,6 +51,7 @@ import {
 } from "../../models/table-request.model";
 import { Field, Form, GetFormControl } from "../../models/form.model";
 import { MatCardModule } from "@angular/material/card";
+import { MatCheckboxModule } from "@angular/material/checkbox";
 import { TranslatePipe } from "../../pipes/translate.pipe";
 
 @Component({
@@ -69,6 +70,7 @@ import { TranslatePipe } from "../../pipes/translate.pipe";
         FormFieldComponent,
         ReactiveFormsModule,
         MatCardModule,
+        MatCheckboxModule,
         TranslatePipe,
         DatePipe,
     ],
@@ -96,6 +98,15 @@ export class TableComponent implements AfterViewInit, OnInit {
 
     @Input()
     multiple: boolean = false;
+
+    // Tick-box column for bulk actions (used by the Decks page)
+    @Input()
+    bulk: boolean = false;
+
+    @Output()
+    bulkChange: EventEmitter<any[]> = new EventEmitter();
+
+    bulkRows = new Map<any, any>();
 
     @Output()
     submit: EventEmitter<any> = new EventEmitter();
@@ -187,6 +198,7 @@ export class TableComponent implements AfterViewInit, OnInit {
 
     get columnsTitles() {
         return [
+            ...(this.bulk ? ["bulkselect"] : []),
             ...this.columns.map((column) => column.key),
             ...(this.controls ? ["controlbuttons"] : []),
         ];
@@ -264,6 +276,35 @@ export class TableComponent implements AfterViewInit, OnInit {
                 (selected: any[]) => this.keyExtractor(row) == selected,
             );
         else return this.selected == this.keyExtractor(row);
+    }
+
+    isBulkSelected(row: any) {
+        return this.bulkRows.has(this.keyExtractor(row));
+    }
+
+    toggleBulk(row: any) {
+        const key = this.keyExtractor(row);
+        if (this.bulkRows.has(key)) this.bulkRows.delete(key);
+        else this.bulkRows.set(key, row);
+        this.bulkChange.emit([...this.bulkRows.values()]);
+    }
+
+    allOnPageSelected() {
+        return this.data.length > 0 && this.data.every((r) => this.isBulkSelected(r));
+    }
+
+    someOnPageSelected() {
+        return this.data.some((r) => this.isBulkSelected(r)) && !this.allOnPageSelected();
+    }
+
+    toggleAllOnPage() {
+        const all = this.allOnPageSelected();
+        for (const row of this.data) {
+            const key = this.keyExtractor(row);
+            if (all) this.bulkRows.delete(key);
+            else this.bulkRows.set(key, row);
+        }
+        this.bulkChange.emit([...this.bulkRows.values()]);
     }
 
     onSubmit() {
