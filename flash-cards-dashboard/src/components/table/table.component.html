@@ -31,6 +31,30 @@
             matSortDisableClear
             matSortDirection="desc"
         >
+            <!-- Bulk select -->
+            <ng-container matColumnDef="bulkselect" sticky *ngIf="bulk">
+                <th mat-header-cell *matHeaderCellDef class="bulk-cell">
+                    <mat-checkbox
+                        [checked]="allOnPageSelected()"
+                        [indeterminate]="someOnPageSelected()"
+                        (change)="toggleAllOnPage()"
+                        aria-label="Select all rows on this page"
+                    ></mat-checkbox>
+                </th>
+                <td
+                    mat-cell
+                    *matCellDef="let row"
+                    class="bulk-cell"
+                    (click)="$event.stopPropagation()"
+                >
+                    <mat-checkbox
+                        [checked]="isBulkSelected(row)"
+                        (change)="toggleBulk(row)"
+                        aria-label="Select row"
+                    ></mat-checkbox>
+                </td>
+            </ng-container>
+
             <!-- Columns -->
             <ng-container
                 *ngFor="let column of columns"
@@ -103,7 +127,7 @@
             <tr
                 mat-row
                 *matRowDef="let row; columns: columnsTitles"
-                [ngClass]="{ selected: checkSelection(row) }"
+                [ngClass]="{ selected: checkSelection(row) || (bulk && isBulkSelected(row)) }"
                 (click)="onClickRow(row)"
             ></tr>
         </table>
