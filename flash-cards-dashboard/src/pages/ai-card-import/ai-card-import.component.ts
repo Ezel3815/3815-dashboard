@@ -2,6 +2,7 @@ import { Component } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { HttpClient } from "@angular/common/http";
+import { MatProgressSpinnerModule } from "@angular/material/progress-spinner";
 import { firstValueFrom } from "rxjs";
 import { ENV } from "../../environments/environment";
 import { AuthService } from "../../services/http-services/auth.service";
@@ -17,7 +18,7 @@ interface DraftCard {
 @Component({
     selector: "app-ai-card-import",
     standalone: true,
-    imports: [CommonModule, FormsModule],
+    imports: [CommonModule, FormsModule, MatProgressSpinnerModule],
     template: `
         <div class="bar">
             <label>Gemini API key (free, from aistudio.google.com)
@@ -37,10 +38,43 @@ interface DraftCard {
             <label>File (image or PDF)
                 <input type="file" accept="application/pdf,image/*" (change)="onFile($event)" />
             </label>
-            <button (click)="extract()" [disabled]="busy || !file || !apiKey">
-                {{ busy ? "Extracting…" : "Extract Cards" }}
+        </div>
+
+        <div class="bar">
+            <label class="grow">Tell the AI what you want (optional)
+                <textarea
+                    [(ngModel)]="instructions"
+                    (ngModelChange)="saveInstructions()"
+                    rows="3"
+                    dir="auto"
+                    placeholder="e.g. Focus on drug side effects, write the cards in Arabic, keep medical terms in English…"
+                ></textarea>
+            </label>
+            <label>How many cards?
+                <input
+                    type="number"
+                    min="1"
+                    max="200"
+                    [(ngModel)]="cardCount"
+                    placeholder="Auto"
+                    style="width:110px"
+                />
+                <span class="hint">Leave empty to let the AI decide</span>
+            </label>
+            <button class="primary" (click)="extract()" [disabled]="busy || !file || !apiKey">
+                {{ busy ? "Working…" : "Extract Cards" }}
             </button>
         </div>
+
+        @if (busy) {
+            <div class="loading" role="status">
+                <mat-spinner diameter="28"></mat-spinner>
+                <div>
+                    <b>The AI is reading your file and writing cards…</b>
+                    <div class="small">{{ elapsed }}s · large PDFs can take up to a minute. Keep this page open.</div>
+                </div>
+            </div>
+        }
 
         @if (error) {
             <p class="warn">{{ error }}</p>
@@ -50,7 +84,7 @@ interface DraftCard {
             <p class="info">{{ drafts.length }} draft cards. Edit anything wrong, then approve.</p>
             <div class="actions">
                 <button class="primary" (click)="approveAll()" [disabled]="saving || !deckId">
-                    Approve all ({{ pendingCount() }})
+                    {{ saving ? "Saving…" : "Approve all (" + pendingCount() + ")" }}
                 </button>
                 @if (!deckId) { <span class="warn">Pick a deck first</span> }
             </div>
@@ -66,7 +100,7 @@ interface DraftCard {
                         </label>
                         <div class="row">
                             <button (click)="approveOne(c)" [disabled]="c.status === 'saving' || c.status === 'saved' || !deckId">
-                                {{ c.status === 'saved' ? '✓ Saved' : 'Approve' }}
+                                {{ c.status === 'saved' ? '✓ Saved' : c.status === 'saving' ? 'Saving…' : 'Approve' }}
                             </button>
                             <button (click)="drafts.splice(i, 1)" [disabled]="c.status === 'saving'">Reject</button>
                         </div>
@@ -81,6 +115,10 @@ interface DraftCard {
             :host { display: block; padding: 8px 40px 32px; }
             .bar { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px; }
             .bar label { display: flex; flex-direction: column; font-size: 12px; gap: 2px; }
+            .bar .grow { flex: 1; min-width: 300px; }
+            .bar .grow textarea { width: 100%; font-size: 14px; }
+            .hint { font-size: 11px; color: var(--mk-text-soft); }
+            .loading { display: flex; align-items: center; gap: 14px; padding: 12px 16px; margin-bottom: 12px; background: var(--mk-accent-soft); border: 1px solid #c7d2fe; border-radius: var(--mk-radius); }
             .info { font-size: 13px; } .warn { color: #92400e; font-size: 13px; }
             .actions { display: flex; gap: 12px; align-items: center; padding: 8px 0; }
             .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
@@ -105,6 +143,10 @@ export class AiCardImportComponent {
     saving = false;
     error = "";
     drafts: DraftCard[] = [];
+    instructions = "";
+    cardCount: number | null = null;
+    elapsed = 0;
+    private timer: any;
 
     private readonly GEMINI_MODEL = "gemini-3.5-flash-lite";
     private readonly PROMPT = `
@@ -126,8 +168,32 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
     ) {
         try {
             this.apiKey = localStorage.getItem("gemini_api_key") || "";
+            this.instructions = localStorage.getItem("ai_import_instructions") || "";
         } catch {}
         this.loadDecks();
+    }
+
+    saveInstructions() {
+        try {
+            localStorage.setItem("ai_import_instructions", this.instructions);
+        } catch {}
+    }
+
+    private buildPrompt() {
+        const parts = [this.PROMPT];
+        const n = Math.floor(Number(this.cardCount));
+        if (n > 0) {
+            parts.push(
+                `Create exactly ${n} flashcards, choosing the most important testable facts. If the material truly contains fewer, return fewer. Never invent facts.`,
+            );
+        }
+        const extra = this.instructions.trim();
+        if (extra) {
+            parts.push(
+                `Extra instructions from the user (follow them, but still return ONLY the JSON array in the shape above):\n${extra}`,
+            );
+        }
+        return parts.join("\n\n");
     }
 
     saveKey() {
@@ -179,6 +245,8 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
         if (!this.file) return;
         this.busy = true;
         this.error = "";
+        this.elapsed = 0;
+        this.timer = setInterval(() => this.elapsed++, 1000);
         try {
             const base64 = await this.fileToBase64(this.file);
             const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.GEMINI_MODEL}:generateContent?key=${this.apiKey}`;
@@ -189,7 +257,7 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
                     contents: [
                         {
                             parts: [
-                                { text: this.PROMPT },
+                                { text: this.buildPrompt() },
                                 { inline_data: { mime_type: this.file.type, data: base64 } },
                             ],
                         },
@@ -202,7 +270,9 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
 
             const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
             const cleaned = rawText.replace(/```json|```/g, "").trim();
-            const cards: { question: string; answer: string; suggested_deck?: string }[] = JSON.parse(cleaned);
+            let cards: { question: string; answer: string; suggested_deck?: string }[] = JSON.parse(cleaned);
+            const limit = Math.floor(Number(this.cardCount));
+            if (limit > 0) cards = cards.slice(0, limit); // never more than requested
 
             this.drafts = [
                 ...this.drafts,
@@ -218,6 +288,7 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
         } catch (e: any) {
             this.error = "Extraction failed: " + String(e?.message || e);
         } finally {
+            clearInterval(this.timer);
             this.busy = false;
         }
     }
