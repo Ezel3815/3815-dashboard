@@ -1,5 +1,6 @@
 import { Validators } from "@angular/forms";
 import { MatDialog } from "@angular/material/dialog";
+import { MatSnackBar } from "@angular/material/snack-bar";
 import { BaseCrudConfig, BulkAction } from "./base-crud-config.model";
 import { firstValueFrom } from "rxjs";
 import { SchoolClassesService } from "../services/http-services/school-classes.service";
@@ -31,6 +32,7 @@ export class DecksCrudConfig implements BaseCrudConfig {
     constructor(
         private dialog: MatDialog,
         private decksService: DecksService,
+        private snackBar: MatSnackBar,
     ) {}
 
     title = "Decks";
@@ -69,6 +71,12 @@ export class DecksCrudConfig implements BaseCrudConfig {
     tableControls: ControlButtonConfig[] = [
         { icon: "edit_square", action: (row: any) => this.onUpdate(row) },
         { icon: "delete", action: (row: any) => this.onDelete(row) },
+    ];
+
+    // Header buttons: apply to EVERY admin deck, not just the ticked ones
+    extraButtons: ControlButtonConfig[] = [
+        { title: "All public", icon: "lock_open", action: () => this.setAll(false) },
+        { title: "All private", icon: "lock", action: () => this.setAll(true) },
     ];
 
     // In the backend, public = true means the deck is LOCKED (private): regular
@@ -254,6 +262,37 @@ export class DecksCrudConfig implements BaseCrudConfig {
         // refresh the table once the person closes the progress window
         await firstValueFrom(ref.afterClosed());
         window.location.reload();
+    }
+
+    async setAll(makePrivate: boolean) {
+        let all: any[];
+        try {
+            all = await this.decksService.readAll();
+        } catch {
+            this.snackBar.open("Could not load the decks. Try again.", "Close", {
+                duration: 5000,
+                panelClass: ["error-snack-bar"],
+            });
+            return;
+        }
+        const todo = all.filter((d) => !!d.public !== makePrivate);
+        const state = makePrivate ? "private" : "public";
+        if (!todo.length) {
+            this.snackBar.open(`All ${all.length} decks are already ${state}.`, "Close", {
+                duration: 5000,
+            });
+            return;
+        }
+        const word = state.toUpperCase();
+        const ok = await this.confirm(
+            `Make ALL decks ${state}`,
+            `This changes ${todo.length} of ${all.length} decks (every subject, chapter and sub-deck) to ${state}${makePrivate ? " (locked, needs a code)" : " (open to everyone)"}. Type ${word} to confirm.`,
+            word,
+        );
+        if (!ok) return;
+        await this.runBulkWork(todo, `Making ALL decks ${state}`, (row) =>
+            firstValueFrom(this.decksService.update(row.id, { public: makePrivate })),
+        );
     }
 
     async bulkSetPrivate(rows: any[], makePrivate: boolean) {
