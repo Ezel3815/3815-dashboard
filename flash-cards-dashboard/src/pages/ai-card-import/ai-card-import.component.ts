@@ -7,6 +7,7 @@ import { firstValueFrom } from "rxjs";
 import { ENV } from "../../environments/environment";
 import { AuthService } from "../../services/http-services/auth.service";
 import { CardEditorComponent } from "../../components/card-editor/card-editor.component";
+import { cleanCardHtml } from "../../utils/card-html";
 
 interface DraftCard {
     question: string;
@@ -67,6 +68,26 @@ interface DraftCard {
             </button>
         </div>
 
+        <div class="bar colors">
+            <label class="check">
+                <input type="checkbox" [(ngModel)]="colorize" (ngModelChange)="saveColors()" />
+                Let the AI colour the answers
+            </label>
+            <label>Answer colour
+                <input type="color" [(ngModel)]="mainColor" (ngModelChange)="saveColors()" [disabled]="!colorize" style="width:52px;height:34px;padding:0" />
+            </label>
+            <label>Key-term colour
+                <input type="color" [(ngModel)]="hiColor" (ngModelChange)="saveColors()" [disabled]="!colorize" style="width:52px;height:34px;padding:0" />
+            </label>
+            @if (colorize) {
+                <div class="sample" dir="auto">
+                    <span class="small">Sample:</span>
+                    <b>Question</b> →
+                    <span [style.color]="mainColor"><b>The answer, with a <span [style.color]="hiColor">key term</span> picked by the AI</b></span>
+                </div>
+            }
+        </div>
+
         @if (busy) {
             <div class="loading" role="status">
                 <mat-spinner diameter="28"></mat-spinner>
@@ -98,6 +119,8 @@ interface DraftCard {
                             [(answer)]="c.answer"
                             [apiKey]="apiKey"
                             [model]="modelName"
+                            [mainColor]="mainColor"
+                            [hiColor]="hiColor"
                             [disabled]="c.status === 'saving' || c.status === 'saved'"
                         ></app-card-editor>
                         <div class="row">
@@ -119,6 +142,9 @@ interface DraftCard {
             .bar label { display: flex; flex-direction: column; font-size: 12px; gap: 2px; }
             .bar .grow { flex: 1; min-width: 300px; }
             .bar .grow textarea { width: 100%; font-size: 14px; }
+            .colors { align-items: center; }
+            .check { flex-direction: row !important; align-items: center; gap: 6px; font-size: 14px !important; }
+            .sample { padding: 8px 12px; border: 1px dashed #cbd5e1; border-radius: 8px; background: #f8fafc; font-size: 14px; }
             .hint { font-size: 11px; color: var(--mk-text-soft); }
             .loading { display: flex; align-items: center; gap: 14px; padding: 12px 16px; margin-bottom: 12px; background: var(--mk-accent-soft); border: 1px solid #c7d2fe; border-radius: var(--mk-radius); }
             .info { font-size: 13px; } .warn { color: #92400e; font-size: 13px; }
@@ -146,6 +172,9 @@ export class AiCardImportComponent {
     error = "";
     drafts: DraftCard[] = [];
     instructions = "";
+    colorize = true;
+    mainColor = "#009688";
+    hiColor = "#673ab7";
     cardCount: number | null = null;
     elapsed = 0;
     private timer: any;
@@ -174,6 +203,12 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
         try {
             this.apiKey = localStorage.getItem("gemini_api_key") || "";
             this.instructions = localStorage.getItem("ai_import_instructions") || "";
+            const c = JSON.parse(localStorage.getItem("ai_import_colors") || "null");
+            if (c) {
+                this.colorize = c.colorize !== false;
+                this.mainColor = c.main || this.mainColor;
+                this.hiColor = c.hi || this.hiColor;
+            }
         } catch {}
         this.loadDecks();
     }
@@ -184,12 +219,30 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
         } catch {}
     }
 
+    saveColors() {
+        try {
+            localStorage.setItem(
+                "ai_import_colors",
+                JSON.stringify({ colorize: this.colorize, main: this.mainColor, hi: this.hiColor }),
+            );
+        } catch {}
+    }
+
     private buildPrompt() {
         const parts = [this.PROMPT];
         const n = Math.floor(Number(this.cardCount));
         if (n > 0) {
             parts.push(
                 `Create exactly ${n} flashcards, choosing the most important testable facts. If the material truly contains fewer, return fewer. Never invent facts.`,
+            );
+        }
+        if (this.colorize) {
+            parts.push(
+                `Formatting: the text of "question" and "answer" is simple HTML. Use ONLY the tags <b>, <i>, <u>, <br> and <span style="color: #rrggbb;">, and keep it valid.
+- "question": wrap the whole question in <b>...</b>, with no colour.
+- "answer": wrap the whole answer as <span style="color: ${this.mainColor};"><b>...</b></span>.
+- Inside the answer, YOU decide which 1-3 words matter most (the actual answer term, a drug or structure name, a key number, a critical qualifier) and wrap only those in <span style="color: ${this.hiColor};">...</span> inside the answer. Never colour the whole answer with that second colour.
+- Use only these two colours, ${this.mainColor} and ${this.hiColor}.`,
             );
         }
         const extra = this.instructions.trim();
@@ -282,8 +335,8 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
             this.drafts = [
                 ...this.drafts,
                 ...cards.map((c) => ({
-                    question: c.question,
-                    answer: c.answer,
+                    question: this.colorize ? cleanCardHtml(c.question) : c.question,
+                    answer: this.colorize ? cleanCardHtml(c.answer) : c.answer,
                     suggested_deck: c.suggested_deck ?? "",
                     status: "pending" as const,
                     msg: "",
