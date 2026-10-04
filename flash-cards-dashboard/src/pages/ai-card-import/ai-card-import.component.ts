@@ -6,6 +6,7 @@ import { MatProgressSpinnerModule } from "@angular/material/progress-spinner";
 import { firstValueFrom } from "rxjs";
 import { ENV } from "../../environments/environment";
 import { AuthService } from "../../services/http-services/auth.service";
+import { CardEditorComponent } from "../../components/card-editor/card-editor.component";
 
 interface DraftCard {
     question: string;
@@ -18,7 +19,7 @@ interface DraftCard {
 @Component({
     selector: "app-ai-card-import",
     standalone: true,
-    imports: [CommonModule, FormsModule, MatProgressSpinnerModule],
+    imports: [CommonModule, FormsModule, MatProgressSpinnerModule, CardEditorComponent],
     template: `
         <div class="bar">
             <label>Gemini API key (free, from aistudio.google.com)
@@ -92,12 +93,13 @@ interface DraftCard {
                 @for (c of drafts; track c; let i = $index) {
                     <div class="card" [class.done]="c.status === 'saved'" [class.err]="c.status === 'error'">
                         <div class="small">Deck guess: {{ c.suggested_deck || "—" }}</div>
-                        <label class="small">Front
-                            <textarea [(ngModel)]="c.question" rows="3" dir="auto"></textarea>
-                        </label>
-                        <label class="small">Back
-                            <textarea [(ngModel)]="c.answer" rows="3" dir="auto"></textarea>
-                        </label>
+                        <app-card-editor
+                            [(question)]="c.question"
+                            [(answer)]="c.answer"
+                            [apiKey]="apiKey"
+                            [model]="modelName"
+                            [disabled]="c.status === 'saving' || c.status === 'saved'"
+                        ></app-card-editor>
                         <div class="row">
                             <button (click)="approveOne(c)" [disabled]="c.status === 'saving' || c.status === 'saved' || !deckId">
                                 {{ c.status === 'saved' ? '✓ Saved' : c.status === 'saving' ? 'Saving…' : 'Approve' }}
@@ -121,7 +123,7 @@ interface DraftCard {
             .loading { display: flex; align-items: center; gap: 14px; padding: 12px 16px; margin-bottom: 12px; background: var(--mk-accent-soft); border: 1px solid #c7d2fe; border-radius: var(--mk-radius); }
             .info { font-size: 13px; } .warn { color: #92400e; font-size: 13px; }
             .actions { display: flex; gap: 12px; align-items: center; padding: 8px 0; }
-            .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+            .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 10px; }
             .card { border: 1px solid var(--mk-border); border-radius: var(--mk-radius); box-shadow: var(--mk-shadow); padding: 8px; display: flex; flex-direction: column; gap: 6px; background: #fff; }
             .card.done { border-color: #15803d; } .card.err { border-color: #b91c1c; }
             .card textarea { width: 100%; font-size: 13px; }
@@ -149,6 +151,9 @@ export class AiCardImportComponent {
     private timer: any;
 
     private readonly GEMINI_MODEL = "gemini-3.5-flash-lite";
+    get modelName() {
+        return this.GEMINI_MODEL;
+    }
     private readonly PROMPT = `
 You are helping build flashcards for a medical-education app from the attached document/image.
 Read all the content and extract the important, testable facts as flashcards.
