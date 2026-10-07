@@ -19,7 +19,7 @@
             </a>
         </mat-nav-list>
     </mat-sidenav>
-    <mat-sidenav-content>
+    <mat-sidenav-content #content>
         <mat-toolbar color="primary">
             @if (isHandset$ | async) {
                 <button
@@ -44,6 +44,24 @@
         </mat-toolbar>
         <div class="page-container">
             <router-outlet />
+        </div>
+        <div class="scroll-fabs">
+            <button
+                mat-mini-fab
+                type="button"
+                aria-label="Scroll to top"
+                (click)="scrollTo(content, 'top')"
+            >
+                <mat-icon>keyboard_arrow_up</mat-icon>
+            </button>
+            <button
+                mat-mini-fab
+                type="button"
+                aria-label="Scroll to bottom"
+                (click)="scrollTo(content, 'bottom')"
+            >
+                <mat-icon>keyboard_arrow_down</mat-icon>
+            </button>
         </div>
     </mat-sidenav-content>
 </mat-sidenav-container>
