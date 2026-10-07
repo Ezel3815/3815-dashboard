@@ -152,6 +152,14 @@ export class DecksCrudConfig implements BaseCrudConfig {
             keyExtractor: (row) => row.id,
             filters: this.filters,
         },
+        type: {
+            title: "Type",
+            type: FieldType.SELECT,
+            options: [
+                { title: "Cards Deck", value: "CARDS_DECK" },
+                { title: "Decks Package", value: "PACKAGE_DECK" },
+            ],
+        },
         order: {
             title: "Order",
             type: FieldType.NUMBER,
@@ -169,12 +177,34 @@ export class DecksCrudConfig implements BaseCrudConfig {
             },
         });
 
-        dialogRef.afterClosed().subscribe((data) => {
-            if (data)
-                this.decksService.create(data).subscribe((response: any) => {
-                    window.location.reload();
-                });
+        dialogRef.afterClosed().subscribe(async (data) => {
+            if (!data || !(await this.parentCanHoldDecks(data))) return;
+            this.decksService.create(data).subscribe((response: any) => {
+                window.location.reload();
+            });
         });
+    }
+
+    // A sub-deck (مبحث) only shows INSIDE its parent in the app when the parent
+    // is a "Decks Package". Stop the save instead of silently creating a deck
+    // that the app will show outside / next to it.
+    private async parentCanHoldDecks(data: any): Promise<boolean> {
+        const parentId = data?.parent_id;
+        if (!parentId) return true;
+        let type: string | undefined;
+        try {
+            type = (await this.decksService.deckTypes()).get(parentId);
+        } catch {
+            return true; // could not check: let the server decide
+        }
+        if (type !== "CARDS_DECK") return true;
+        this.snackBar.open(
+            "The parent is a Cards Deck, so the app will not show this inside it. " +
+                "Edit the parent and set its Type to Decks Package first.",
+            "Close",
+            { duration: 9000, panelClass: ["error-snack-bar"] },
+        );
+        return false;
     }
 
     onUpdate(data: any) {
@@ -182,17 +212,16 @@ export class DecksCrudConfig implements BaseCrudConfig {
         const dialogRef = this.dialog.open(DialogFormComponent, {
             data: {
                 form: this.updateForm,
-                data: data,
+                // the list returns the parent as an object: show it as selected
+                data: { ...data, parent_id: data.parent_id ?? data.parent?.id },
             },
         });
 
-        dialogRef.afterClosed().subscribe((data) => {
-            if (data)
-                this.decksService
-                    .update(id, data)
-                    .subscribe((response: any) => {
-                        window.location.reload();
-                    });
+        dialogRef.afterClosed().subscribe(async (data) => {
+            if (!data || !(await this.parentCanHoldDecks(data))) return;
+            this.decksService.update(id, data).subscribe((response: any) => {
+                window.location.reload();
+            });
         });
     }
 
