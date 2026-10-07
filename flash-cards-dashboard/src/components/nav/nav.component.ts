@@ -3,7 +3,7 @@ import { BreakpointObserver, Breakpoints } from "@angular/cdk/layout";
 import { AsyncPipe, CommonModule } from "@angular/common";
 import { MatToolbarModule } from "@angular/material/toolbar";
 import { MatButtonModule } from "@angular/material/button";
-import { MatSidenavModule } from "@angular/material/sidenav";
+import { MatSidenavContent, MatSidenavModule } from "@angular/material/sidenav";
 import { MatListModule } from "@angular/material/list";
 import { MatIconModule } from "@angular/material/icon";
 import { Observable } from "rxjs";
@@ -54,6 +54,14 @@ export class NavComponent {
             map((result) => result.matches),
             shareReplay(),
         );
+
+    scrollTo(content: MatSidenavContent, where: "top" | "bottom") {
+        const el = content.getElementRef().nativeElement as HTMLElement;
+        el.scrollTo({
+            top: where === "top" ? 0 : el.scrollHeight,
+            behavior: "smooth",
+        });
+    }
 
     isAuth() {
         return this.router.url.includes("auth");
