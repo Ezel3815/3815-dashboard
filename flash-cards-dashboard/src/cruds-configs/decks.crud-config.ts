@@ -57,6 +57,13 @@ export class DecksCrudConfig implements BaseCrudConfig {
             type: ColumnType.BOOLEAN,
         },
         {
+            title: "Visible",
+            key: "visible",
+            // decks created before this option existed count as visible
+            factory: (row) => (row?.visible === false ? "No" : "Yes"),
+            type: ColumnType.STRING,
+        },
+        {
             title: "Parent",
             key: "parent.title",
             factory: (row) => row?.parent?.title ?? "NONE",
@@ -135,8 +142,13 @@ export class DecksCrudConfig implements BaseCrudConfig {
             title: "Order",
             type: FieldType.NUMBER,
         },
+        visible: {
+            title: "Visible in app (users can see it)",
+            type: FieldType.CHECKBOX,
+            default: true,
+        },
         public: {
-            title: "Public",
+            title: "Locked (users need a code to open it)",
             type: FieldType.CHECKBOX,
         },
     };
@@ -164,8 +176,12 @@ export class DecksCrudConfig implements BaseCrudConfig {
             title: "Order",
             type: FieldType.NUMBER,
         },
+        visible: {
+            title: "Visible in app (users can see it)",
+            type: FieldType.CHECKBOX,
+        },
         public: {
-            title: "Public",
+            title: "Locked (users need a code to open it)",
             type: FieldType.CHECKBOX,
         },
     };
