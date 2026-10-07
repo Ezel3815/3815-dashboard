@@ -1,5 +1,6 @@
 .sidenav-container {
-    height: 100%;
+    height: 100vh;
+    height: 100dvh;
     background: var(--mk-bg);
 }
 
@@ -56,13 +57,38 @@
     box-shadow: 0 1px 2px rgba(20, 24, 45, 0.04);
 }
 
+// The whole content area scrolls (toolbar stays pinned), on desktop and phone.
 mat-sidenav-content {
     display: flex;
     flex-flow: column nowrap;
     position: relative;
     background: var(--mk-bg);
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
     .page-container {
-        flex: 1;
+        flex: 1 0 auto; // never shrink below its content, so it can scroll
+        min-width: 0;
+    }
+}
+
+.scroll-fabs {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 4;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    button {
+        --mdc-fab-small-container-color: var(--mk-accent);
+        --mat-fab-small-foreground-color: #ffffff;
+        --mat-fab-small-state-layer-color: #ffffff;
+        opacity: 0.85;
+        &:hover {
+            opacity: 1;
+        }
     }
 }
 .logout-btn {
