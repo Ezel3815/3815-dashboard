@@ -45,6 +45,22 @@ export class DecksService {
         return all;
     }
 
+    // id -> type (CARDS_DECK | PACKAGE_DECK) for every deck, from the hierarchy
+    async deckTypes(): Promise<Map<number, string>> {
+        const roots = await firstValueFrom(
+            this._httpClient.get<any[]>(`${ENV.BASE_URL}/decks/hierarchy`),
+        );
+        const types = new Map<number, string>();
+        const walk = (nodes: any[]) => {
+            for (const n of nodes ?? []) {
+                types.set(n.id, n.type);
+                walk(n.children);
+            }
+        };
+        walk(roots ?? []);
+        return types;
+    }
+
     create(data: any): Observable<any> {
         return this._httpClient.post(`${this.URL}/`, data);
     }
