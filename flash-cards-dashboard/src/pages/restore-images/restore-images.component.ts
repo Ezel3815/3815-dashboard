@@ -33,6 +33,9 @@ interface Row {
     local: string; // same subject in the card's own language (fallback search only)
     rec: number; // index of the picture the AI recommends (-1 = none)
     why: string; // short reason from the AI
+    locked: boolean; // true = the picture is fixed: AI / re-search / field change never touch it
+    pickUrl: string; // the exact picture URL frozen when you pressed Approve
+    ver: number; // goes up whenever the candidate list is replaced (stops stale AI answers)
 }
 
 // Background-removal library, loaded from a CDN only when needed (no npm
@@ -139,7 +142,7 @@ const BG_PUBLIC_PATHS = [
         }
         <div class="grid">
             @for (r of rows; track r.id) {
-                <div class="card" (mouseenter)="activeId = r.id" (click)="activeId = r.id" [class.skip]="r.skip" [class.done]="r.status === 'done'" [class.err]="r.status === 'error'">
+                <div class="card" (mouseenter)="activeId = r.id" (click)="activeId = r.id" [class.skip]="r.skip" [class.locked]="r.locked" [class.done]="r.status === 'done'" [class.err]="r.status === 'error'">
                     <div class="flds" dir="auto">
                         @for (f of r.fields; track f.path) {
                             <div [class.used]="f.path === field"><b>{{ f.path }}:</b> {{ f.value }}</div>
@@ -164,6 +167,7 @@ const BG_PUBLIC_PATHS = [
                         <div class="small">Your own picture</div>
                     } @else if (r.cands.length) {
                         <div class="small" dir="auto">
+                            @if (r.locked) { <b>🔒</b> }
                             @if (r.sel === r.rec) { <b class="star">★ AI pick</b> }
                             Matched: {{ r.cands[r.sel].title }}
                         </div>
@@ -171,7 +175,7 @@ const BG_PUBLIC_PATHS = [
                     @if (r.why) { <div class="small why" dir="auto">{{ r.why }}</div> }
                     <div class="thumbs">
                         @for (c of r.cands; track c.thumb; let i = $index) {
-                            <img [src]="c.thumb" [class.on]="i === r.sel" [class.rec]="i === r.rec" [title]="(i === r.rec ? '★ AI pick: ' : '') + c.title" (click)="r.sel = i; r.skip = false; r.customUrl = ''; r.customBlob = null; r.status = 'ready'" />
+                            <img [src]="c.thumb" [class.on]="i === r.sel" [class.rec]="i === r.rec" [title]="(i === r.rec ? '★ AI pick: ' : '') + c.title" (click)="r.sel = i; r.locked = true; r.skip = false; r.customUrl = ''; r.customBlob = null; r.status = 'ready'" />
                         }
                     </div>
                     <div class="row">
@@ -182,6 +186,7 @@ const BG_PUBLIC_PATHS = [
                         <button (click)="search(r, true)" [disabled]="busy">More (Openverse)</button>
                         <a [href]="googleUrl(r)" target="_blank" rel="noopener">Google Images</a>
                         <button (click)="r.skip = !r.skip">{{ r.skip ? "Include" : "Skip" }}</button>
+                        <button (click)="r.locked = !r.locked" [disabled]="busy" title="A locked picture is never changed by the AI, by a new search or by changing the field">{{ r.locked ? "🔒 Locked - unlock" : "Lock" }}</button>
                     </div>
                     <label class="small"><input type="checkbox" [(ngModel)]="r.bg" /> Remove background (this card)</label>
                     <div class="small" [class.ok]="r.status === 'done'">{{ r.status === "done" ? "✓ Saved" : r.status }} {{ r.msg }}</div>
@@ -228,6 +233,7 @@ const BG_PUBLIC_PATHS = [
             .thumbs { display: flex; gap: 3px; flex-wrap: wrap; }
             .thumbs img { width: 38px; height: 38px; object-fit: cover; cursor: pointer; border: 2px solid transparent; }
             .thumbs img.on { border-color: #43a047; }
+            .card.locked { border-color: #43a047; box-shadow: 0 0 0 1px #43a047; }
             .thumbs img.rec { outline: 2px solid #f9a825; }
             .idea { font-size: 12px; background: #fff8e1; border-radius: 4px; padding: 3px 6px; }
             .why { font-style: italic; }
@@ -369,6 +375,9 @@ export class RestoreImagesComponent {
                 local: "",
                 rec: -1,
                 why: "",
+                locked: false,
+                pickUrl: "",
+                ver: 0,
             };
         });
         this.firstRaw = this.rows.length ? JSON.stringify(res.cards[0].data, null, 1).slice(0, 1500) : "";
@@ -378,6 +387,7 @@ export class RestoreImagesComponent {
         this.paths = [...seen].map(([path, sample]) => ({ path, sample }));
         if (this.field && !seen.has(this.field)) this.field = "";
         for (const r of this.rows) r.query = this.queryFor(r);
+        if (this.removeBg) void this.warmUp(); // download the cutout model while the search runs
         await this.runPipeline(this.rows);
     }
 
@@ -456,7 +466,7 @@ ${JSON.stringify(cards)}`.trim();
     // It judges by title, source and licence (it does not see the pictures), so you still confirm by eye.
     private async aiRecommend(rows: Row[]) {
         const list = rows
-            .filter((r) => r.cands.length > 0)
+            .filter((r) => r.cands.length > 0 && !r.locked)
             .map((r) => ({
                 id: r.id,
                 idea: r.idea || r.query,
@@ -464,6 +474,7 @@ ${JSON.stringify(cards)}`.trim();
                 candidates: r.cands.map((c, i) => ({ i, title: c.title, licence: c.lic })),
             }));
         if (!list.length) return;
+        const vers = new Map(rows.map((r) => [r.id, r.ver]));
         const prompt = `
 For each flashcard below, choose the candidate picture that best shows the card's MAIN IDEA.
 The picture must show the actual thing (the right organ / drug / organism / diagram), not something that only shares a word with it. Judge from the file title.
@@ -488,10 +499,13 @@ ${JSON.stringify(list)}`.trim();
         for (const o of Array.isArray(data) ? data : []) {
             const r = rows.find((x) => x.id === o?.id);
             if (!r) continue;
+            // the answer took a while: skip it if you locked / approved this card or searched again meanwhile
+            if (r.locked || r.ver !== vers.get(r.id)) continue;
             const pick = Number(o.pick);
             if (Number.isInteger(pick) && pick >= 0 && pick < r.cands.length) {
                 r.rec = pick;
                 r.sel = pick;
+                r.locked = true; // the AI's pick is now fixed
                 r.why = String(o.reason ?? "");
             } else {
                 r.rec = -1;
@@ -549,6 +563,7 @@ ${JSON.stringify(list)}`.trim();
         const fr = new FileReader();
         fr.onload = () => {
             r.customBlob = f;
+            r.locked = true;
             r.customUrl = String(fr.result);
             r.status = "ready";
             r.skip = false;
@@ -561,6 +576,7 @@ ${JSON.stringify(list)}`.trim();
             localStorage.setItem("restore_field", this.field);
         } catch {}
         for (const r of this.rows) {
+            if (r.locked) continue; // locked cards keep their picture and search
             r.query = this.queryFor(r);
             r.terms = []; // you picked a field yourself: search with that text, not the AI's terms
             r.local = "";
@@ -666,6 +682,7 @@ ${JSON.stringify(list)}`.trim();
     }
 
     async search(r: Row, more: boolean, batch = false) {
+        if (batch && r.locked) return; // automatic searches never touch a locked card
         if (!r.query.trim()) {
             r.status = "none";
             r.skip = true;
@@ -676,6 +693,7 @@ ${JSON.stringify(list)}`.trim();
         let found: Cand[] = [];
         if (!more) {
             if (!batch) {
+                r.locked = false; // you pressed Search yourself, so you want new results
                 // you typed this search yourself: use exactly your words (English text goes to the English search)
                 const latin = /[a-z]/i.test(r.query) && !/[\u0600-\u06FF]/.test(r.query);
                 r.terms = latin ? [r.query.trim()] : [];
@@ -714,6 +732,7 @@ ${JSON.stringify(list)}`.trim();
             }
             r.cands = [];
             r.sel = 0;
+            r.ver++; // any AI answer still on its way refers to the old list: ignore it
         } else {
             try {
                 found = await this.openverse(r.en || r.query);
@@ -771,12 +790,18 @@ ${JSON.stringify(list)}`.trim();
     // ---------- approve: download -> remove background -> resize -> upload ----------
     async approve() {
         const todo = this.rows.filter((r) => !r.skip && (r.status === "ready" || r.status === "error"));
+        // freeze exactly what you see right now: nothing can change these pictures while saving
+        for (const r of todo) {
+            r.locked = true;
+            r.pickUrl = r.customBlob ? "" : (r.cands[r.sel]?.thumb ?? "");
+        }
         this.busy = true;
         this.doneCount = 0;
         this.todoCount = todo.length;
         this.bgErrors = [];
         this.summary = "";
-        for (const r of todo) {
+        // 3 cards at a time: while one card is being cut out, the others download / upload
+        await this.pool(todo, 3, async (r) => {
             await this.process(r);
             this.doneCount++;
             if (r.status === "done") {
@@ -784,7 +809,7 @@ ${JSON.stringify(list)}`.trim();
                 if (this.total !== null && this.total > 0) this.total--; // keep "left" live without waiting for a reload
                 this.persistProgress();
             }
-        }
+        });
         const ok = todo.filter((r) => r.status === "done").length;
         this.summary = `Finished: ${ok} of ${todo.length} saved. ${todo.length - ok} failed (red cards - read the message on each).`;
         this.busy = false;
@@ -799,14 +824,19 @@ ${JSON.stringify(list)}`.trim();
             let blob: Blob;
             if (r.customBlob) blob = r.customBlob;
             else {
-                const res = await fetch(r.cands[r.sel].thumb);
+                const url = r.pickUrl || r.cands[r.sel]?.thumb;
+                if (!url) throw new Error("no picture selected");
+                const res = await fetch(url);
                 if (!res.ok) throw new Error("download " + res.status);
                 blob = await res.blob();
             }
             let note = "original kept";
+            let finished = false; // true when the picture is already final-size PNG
             if (r.bg) {
                 try {
-                    blob = await this.removeBackground(blob);
+                    blob = await this.toPng(blob, 800); // shrink BEFORE the cutout: big pictures are much slower to cut
+                    blob = await this.removeBackgroundQueued(blob);
+                    finished = true;
                     note = "background removed";
                 } catch {
                     r.status = "error";
@@ -814,7 +844,7 @@ ${JSON.stringify(list)}`.trim();
                     return;
                 }
             }
-            blob = await this.toPng(blob, 800);
+            if (!finished) blob = await this.toPng(blob, 800);
             const fd = new FormData();
             fd.append("side", r.side);
             fd.append("file", blob, `card_${r.id}.png`);
@@ -837,6 +867,36 @@ ${JSON.stringify(list)}`.trim();
             r.status = "error";
             r.msg = String(e?.message || e);
         }
+    }
+
+    // The cutout model can only work on one picture at a time, so cutouts wait in line
+    // while everything else (downloads, uploads) runs in parallel.
+    private bgQueue: Promise<unknown> = Promise.resolve();
+    private removeBackgroundQueued(b: Blob): Promise<Blob> {
+        const run = this.bgQueue.then(() => this.removeBackground(b));
+        this.bgQueue = run.catch(() => {});
+        return run;
+    }
+
+    // Loads the cutout tool + 40MB model in the background as soon as cards appear,
+    // so the first "Save" doesn't have to wait for the download.
+    private warmed = false;
+    private async warmUp() {
+        if (this.warmed) return;
+        this.warmed = true;
+        const before = this.bgErrors.length;
+        try {
+            const c = document.createElement("canvas");
+            c.width = c.height = 64;
+            const g = c.getContext("2d")!;
+            g.fillStyle = "#c33";
+            g.fillRect(16, 16, 32, 32);
+            const tiny = await new Promise<Blob>((res, rej) => c.toBlob((x) => (x ? res(x) : rej()), "image/png"));
+            await this.removeBackgroundQueued(tiny);
+        } catch {
+            this.warmed = false; // try again next time
+        }
+        this.bgErrors.length = before; // a failed warm-up shouldn't show an error before you've saved anything
     }
 
     private async removeBackground(b: Blob): Promise<Blob> {
