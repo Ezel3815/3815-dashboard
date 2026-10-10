@@ -8,6 +8,7 @@ import { ENV } from "../../environments/environment";
 import { AuthService } from "../../services/http-services/auth.service";
 import { CardEditorComponent } from "../../components/card-editor/card-editor.component";
 import { cleanCardHtml } from "../../utils/card-html";
+import { geminiJson } from "../../utils/gemini-json";
 
 interface DraftCard {
     question: string;
@@ -15,6 +16,25 @@ interface DraftCard {
     suggested_deck: string;
     status: "pending" | "saving" | "saved" | "error";
     msg: string;
+}
+
+interface MissedItem {
+    location: string;
+    topic: string;
+    detail: string;
+    pick: boolean;
+}
+
+interface Coverage {
+    percent: number;
+    summary: string;
+    missed: MissedItem[];
+}
+
+// What the importer remembers about one file (kept in this browser)
+interface FileMemory {
+    saved: { q: string; a: string }[];
+    rejected: string[];
 }
 
 @Component({
@@ -104,6 +124,42 @@ interface DraftCard {
             <p class="warn">{{ error }}</p>
         }
 
+        @if (fp && (madeCount() > 0 || mem.rejected.length)) {
+            <div class="check">
+                <div class="info">
+                    <b>What the AI remembers about this file:</b>
+                    {{ mem.saved.length }} cards saved · {{ drafts.length }} drafts waiting · {{ mem.rejected.length }} rejected
+                </div>
+                <div class="actions">
+                    <button (click)="checkCoverage()" [disabled]="busy || checking || filling || !apiKey || (!source && !file) || !madeCount()">
+                        {{ checking ? "Reading the file again…" : "Check what the AI missed" }}
+                    </button>
+                    @if (!source && !file) { <span class="warn">Choose the same file again to run the check</span> }
+                </div>
+                @if (coverage) {
+                    <p class="info"><b>≈ {{ coverage.percent }}% of the file is covered.</b> {{ coverage.summary }}</p>
+                    @if (coverage.missed.length) {
+                        <p class="info">{{ coverage.missed.length }} piece(s) of information were not turned into cards. Untick anything you don't need:</p>
+                        <div class="missed">
+                            @for (m of coverage.missed; track m) {
+                                <label class="m" dir="auto">
+                                    <input type="checkbox" [(ngModel)]="m.pick" />
+                                    <span><b>{{ m.topic }}</b> <span class="loc">({{ m.location }})</span><br />{{ m.detail }}</span>
+                                </label>
+                            }
+                        </div>
+                        <div class="actions">
+                            <button class="primary" (click)="fillGaps()" [disabled]="filling || checking || !pickedCount() || !apiKey">
+                                {{ filling ? "Writing cards…" : "Generate cards from the missed info (" + pickedCount() + ")" }}
+                            </button>
+                        </div>
+                    } @else {
+                        <p class="info ok">Nothing important was missed ✓</p>
+                    }
+                }
+            </div>
+        }
+
         @if (drafts.length) {
             <p class="info">{{ drafts.length }} draft cards. Edit anything wrong, then approve.</p>
             <div class="actions">
@@ -129,7 +185,7 @@ interface DraftCard {
                             <button (click)="approveOne(c)" [disabled]="c.status === 'saving' || c.status === 'saved' || !deckId">
                                 {{ c.status === 'saved' ? '✓ Saved' : c.status === 'saving' ? 'Saving…' : 'Approve' }}
                             </button>
-                            <button (click)="drafts.splice(i, 1)" [disabled]="c.status === 'saving'">Reject</button>
+                            <button (click)="reject(i)" [disabled]="c.status === 'saving'">Reject</button>
                         </div>
                         @if (c.msg) { <div class="small" [class.ok]="c.status === 'saved'">{{ c.msg }}</div> }
                     </div>
@@ -160,6 +216,10 @@ interface DraftCard {
             .row { display: flex; gap: 6px; }
             button { cursor: pointer; padding: 6px 10px; }
             .primary { background: var(--mk-accent); color: #fff; border: 0; border-radius: 8px; }
+            .check { border: 1px solid var(--mk-border); border-radius: var(--mk-radius); padding: 10px 14px; margin-bottom: 14px; background: #fff; }
+            .missed { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; padding: 4px 0; }
+            .missed .m { flex-direction: row; align-items: flex-start; gap: 8px; font-size: 13px; padding: 6px 8px; border: 1px solid #fde68a; background: #fffbeb; border-radius: 6px; }
+            .loc { font-size: 11px; color: var(--mk-text-soft); }
         `,
     ],
 })
@@ -182,6 +242,14 @@ export class AiCardImportComponent {
     progress = "";
     notice = "";
     private readonly BATCH = 25;
+    // ---- memory + completeness check ----
+    fp = ""; // fingerprint of the chosen file (name + size)
+    source: { base64: string; mime: string; fp: string } | null = null; // file kept in memory for the check
+    mem: FileMemory = { saved: [], rejected: [] };
+    coverage: Coverage | null = null;
+    checking = false;
+    filling = false;
+    truncated = false; // true if Gemini ever cut its answer off while extracting
     private timer: any;
 
     private readonly GEMINI_MODEL = "gemini-3.5-flash-lite";
@@ -251,8 +319,15 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
                 );
             }
         }
+        parts.push(...this.styleParts());
+        return parts.join("\n\n");
+    }
+
+    /** Colour/format rules + the user's own instructions, added to every prompt. */
+    private styleParts(): string[] {
+        const out: string[] = [];
         if (this.colorize) {
-            parts.push(
+            out.push(
                 `Formatting: the text of "question" and "answer" is simple HTML. Use ONLY the tags <b>, <i>, <u>, <br> and <span style="color: #rrggbb;">, and keep it valid.
 - "question": wrap the whole question in <b>...</b>, with no colour.
 - "answer": wrap the whole answer as <span style="color: ${this.mainColor};"><b>...</b></span>.
@@ -262,11 +337,11 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
         }
         const extra = this.instructions.trim();
         if (extra) {
-            parts.push(
+            out.push(
                 `Extra instructions from the user (follow them, but still return ONLY the JSON array in the shape above):\n${extra}`,
             );
         }
-        return parts.join("\n\n");
+        return out;
     }
 
     saveKey() {
@@ -299,6 +374,209 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
     onFile(e: Event) {
         const input = e.target as HTMLInputElement;
         this.file = input.files?.[0] ?? null;
+        this.fp = this.file ? `${this.file.name}_${this.file.size}` : "";
+        if (this.source && this.source.fp !== this.fp) this.source = null;
+        this.coverage = null;
+        this.loadMem();
+    }
+
+    // ---------- memory: what was already made from this file ----------
+    private memKey() {
+        return `ai_import_mem_${this.fp}`;
+    }
+    private loadMem() {
+        this.mem = { saved: [], rejected: [] };
+        if (!this.fp) return;
+        try {
+            const m = JSON.parse(localStorage.getItem(this.memKey()) || "null");
+            if (m) this.mem = { saved: m.saved ?? [], rejected: m.rejected ?? [] };
+        } catch {}
+    }
+    private persistMem() {
+        try {
+            localStorage.setItem(this.memKey(), JSON.stringify(this.mem));
+        } catch {}
+    }
+    /** Every card made from this file that should count as "covered": saved ones + drafts still on screen. */
+    covered(): { q: string; a: string }[] {
+        return [
+            ...this.mem.saved,
+            ...this.drafts.map((d) => ({ q: this.plain(d.question), a: this.plain(d.answer) })),
+        ];
+    }
+    madeCount() {
+        return this.mem.saved.length + this.drafts.length;
+    }
+    pickedCount() {
+        return this.coverage?.missed.filter((m) => m.pick).length ?? 0;
+    }
+    reject(i: number) {
+        const c = this.drafts[i];
+        if (!c) return;
+        if (this.fp) {
+            this.mem.rejected.push(this.plain(c.question));
+            this.persistMem();
+        }
+        this.drafts.splice(i, 1);
+    }
+    private seenSet() {
+        return new Set<string>([
+            ...this.drafts.map((d) => this.plain(d.question).toLowerCase()),
+            ...this.mem.saved.map((s) => s.q.toLowerCase()),
+            ...this.mem.rejected.map((q) => q.toLowerCase()),
+        ]);
+    }
+    private addDrafts(cards: { question: string; answer: string; suggested_deck?: string }[], max: number) {
+        const seen = this.seenSet();
+        const fresh: DraftCard[] = [];
+        for (const c of cards) {
+            if (fresh.length >= max) break;
+            if (typeof c?.question !== "string" || typeof c?.answer !== "string") continue;
+            const key = this.plain(c.question).toLowerCase();
+            if (!key || seen.has(key)) continue; // skip repeats
+            seen.add(key);
+            fresh.push({
+                question: this.colorize ? cleanCardHtml(c.question) : c.question,
+                answer: this.colorize ? cleanCardHtml(c.answer) : c.answer,
+                suggested_deck: c.suggested_deck ?? "",
+                status: "pending" as const,
+                msg: "",
+            });
+        }
+        this.drafts = [...this.drafts, ...fresh];
+        return fresh.length;
+    }
+
+    private async ensureSource() {
+        if (this.source && this.source.fp === this.fp) return this.source;
+        if (!this.file) throw new Error("Choose the same file again first.");
+        this.source = { base64: await this.fileToBase64(this.file), mime: this.file.type, fp: this.fp };
+        return this.source;
+    }
+
+    // ---------- step 1: ask the AI what it left out ----------
+    async checkCoverage() {
+        this.checking = true;
+        this.error = "";
+        this.notice = "";
+        this.coverage = null;
+        try {
+            const src = await this.ensureSource();
+            const made = this.covered()
+                .map((c, i) => `${i + 1}. ${c.q.slice(0, 120)} => ${c.a.slice(0, 80)}`)
+                .join("\n");
+            const rejected = this.mem.rejected.length
+                ? `\nThe user REJECTED these cards on purpose, so do not report their topics as missed:\n${this.mem.rejected.map((q) => "- " + q.slice(0, 90)).join("\n")}`
+                : "";
+            const prompt = `
+You are auditing flashcards that were made from the attached document/image.
+
+Flashcards already made (question => short answer):
+${made}
+${rejected}
+
+Task: read the attached document again from start to end (page by page / section by section). Find every important, testable fact, definition, list item, number, mechanism, classification or exception that NO card above covers, even partly.
+- A fact counts as covered if a card tests it, even if worded differently.
+- Ignore headers, filler, repeated text and trivial details.
+- List at most 40 missed items, most important first. For each one, quote the key facts from the document in "detail" so cards can be written from it.
+- "location" is the page number or section title where it appears.
+- "coverage_percent" is your honest estimate (0-100) of how much of the document's testable content is already covered.
+- Write "topic", "detail" and "summary" in the same language as the document.
+Return ONLY JSON.`.trim();
+            const { data, truncated } = await geminiJson({
+                apiKey: this.apiKey,
+                model: this.GEMINI_MODEL,
+                prompt,
+                file: src,
+                schema: {
+                    type: "OBJECT",
+                    properties: {
+                        coverage_percent: { type: "NUMBER" },
+                        summary: { type: "STRING" },
+                        missed: {
+                            type: "ARRAY",
+                            items: {
+                                type: "OBJECT",
+                                properties: {
+                                    location: { type: "STRING" },
+                                    topic: { type: "STRING" },
+                                    detail: { type: "STRING" },
+                                },
+                                required: ["location", "topic", "detail"],
+                            },
+                        },
+                    },
+                    required: ["coverage_percent", "summary", "missed"],
+                },
+            });
+            const missed: MissedItem[] = (Array.isArray(data?.missed) ? data.missed : [])
+                .filter((m: any) => m && typeof m.detail === "string")
+                .map((m: any) => ({
+                    location: String(m.location ?? "?"),
+                    topic: String(m.topic ?? ""),
+                    detail: String(m.detail),
+                    pick: true,
+                }));
+            this.coverage = {
+                percent: Math.max(0, Math.min(100, Math.round(Number(data?.coverage_percent) || 0))),
+                summary: String(data?.summary ?? ""),
+                missed,
+            };
+            if (truncated) this.notice = "The list of missed items was long and got cut off. Generate cards for these, then check again to see the rest.";
+        } catch (e: any) {
+            this.error = "Check failed: " + String(e?.message || e);
+        } finally {
+            this.checking = false;
+        }
+    }
+
+    // ---------- step 2: write cards only for what was missed ----------
+    private buildGapPrompt(items: MissedItem[]) {
+        const parts = [
+            `You are helping build flashcards for a medical-education app from the attached document/image.
+An earlier pass already made cards, but the information below was MISSED. Find each item in the document (use the location hint) and write flashcards that cover it completely.
+Take facts from the document only; never invent anything. Prefer clear, atomic questions (one fact per card). One missed item can need more than one card.
+Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape:
+[ { "question": "...", "answer": "...", "suggested_deck": "..." } ]`,
+            "Missed information:\n" + items.map((m) => `- [${m.location}] ${m.topic}: ${m.detail}`).join("\n"),
+            "Already created (do NOT repeat or rephrase these):\n" +
+                this.covered().map((c) => "- " + c.q.slice(0, 90)).join("\n"),
+            ...this.styleParts(),
+        ];
+        return parts.join("\n\n");
+    }
+
+    async fillGaps() {
+        const items = this.coverage?.missed.filter((m) => m.pick) ?? [];
+        if (!items.length) return;
+        this.filling = true;
+        this.error = "";
+        this.notice = "";
+        let added = 0;
+        try {
+            const src = await this.ensureSource();
+            const CHUNK = 12;
+            for (let i = 0; i < items.length; i += CHUNK) {
+                const chunk = items.slice(i, i + CHUNK);
+                const { data } = await geminiJson({
+                    apiKey: this.apiKey,
+                    model: this.GEMINI_MODEL,
+                    prompt: this.buildGapPrompt(chunk),
+                    file: src,
+                });
+                added += this.addDrafts(Array.isArray(data) ? data : [], Infinity);
+                // these items are handled: take them off the missed list
+                this.coverage!.missed = this.coverage!.missed.filter((m) => !chunk.includes(m));
+            }
+            this.notice = `Added ${added} new draft cards from the missed information. Click "Check what the AI missed" again to confirm nothing is left.`;
+        } catch (e: any) {
+            this.error =
+                (added > 0 ? `Stopped after ${added} new cards (they are kept below). ` : "") +
+                "Generating from the missed info failed: " +
+                String(e?.message || e);
+        } finally {
+            this.filling = false;
+        }
     }
 
     pendingCount() {
@@ -344,6 +622,7 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
             });
             const json = await res.json();
             if (res.ok) {
+                if (json?.candidates?.[0]?.finishReason === "MAX_TOKENS") this.truncated = true;
                 const raw = (json?.candidates?.[0]?.content?.parts ?? []).map((x: any) => x?.text ?? "").join("");
                 return this.parseCards(raw);
             }
@@ -362,6 +641,8 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
         this.error = "";
         this.notice = "";
         this.progress = "";
+        this.truncated = false;
+        this.coverage = null;
         this.elapsed = 0;
         this.timer = setInterval(() => this.elapsed++, 1000);
         const target = Math.floor(Number(this.cardCount)) || 0;
@@ -369,29 +650,9 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
         try {
             const base64 = await this.fileToBase64(this.file);
             const mime = this.file.type;
-            const seen = new Set(this.drafts.map((d) => this.plain(d.question).toLowerCase()));
-            const asked: string[] = [];
-
-            const addCards = (cards: { question: string; answer: string; suggested_deck?: string }[], max: number) => {
-                const fresh: DraftCard[] = [];
-                for (const c of cards) {
-                    if (fresh.length >= max) break;
-                    if (typeof c?.question !== "string" || typeof c?.answer !== "string") continue;
-                    const key = this.plain(c.question).toLowerCase();
-                    if (!key || seen.has(key)) continue; // skip repeats
-                    seen.add(key);
-                    asked.push(this.plain(c.question));
-                    fresh.push({
-                        question: this.colorize ? cleanCardHtml(c.question) : c.question,
-                        answer: this.colorize ? cleanCardHtml(c.answer) : c.answer,
-                        suggested_deck: c.suggested_deck ?? "",
-                        status: "pending" as const,
-                        msg: "",
-                    });
-                }
-                this.drafts = [...this.drafts, ...fresh];
-                return fresh.length;
-            };
+            this.source = { base64, mime, fp: this.fp };
+            const addCards = (cards: { question: string; answer: string; suggested_deck?: string }[], max: number) =>
+                this.addDrafts(cards, max);
 
             if (target > 0) {
                 // big requests are split into batches so the AI never stops early
@@ -402,7 +663,7 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
                     round++;
                     const want = Math.min(this.BATCH, target - made);
                     this.progress = `Batch ${Math.min(round, batches)} of ${batches} · ${made}/${target} cards`;
-                    const cards = await this.callGemini(base64, mime, this.buildPrompt(want, asked, round, target));
+                    const cards = await this.callGemini(base64, mime, this.buildPrompt(want, this.covered().map((c) => c.q), round, target));
                     const n = addCards(cards, want);
                     made += n;
                     empty = n === 0 ? empty + 1 : 0;
@@ -412,6 +673,11 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
                 }
             } else {
                 made = addCards(await this.callGemini(base64, mime, this.buildPrompt()), Infinity);
+            }
+            if (this.truncated) {
+                this.notice =
+                    (this.notice ? this.notice + " " : "") +
+                    "Gemini cut its answer off at least once, so part of the file may have been skipped. Use \"Check what the AI missed\" below.";
             }
             this.file = null;
         } catch (e: any) {
@@ -448,6 +714,10 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
             });
             if (!res.ok) throw new Error(`save failed (${res.status})`);
             c.status = "saved";
+            if (this.fp) {
+                this.mem.saved.push({ q: this.plain(c.question), a: this.plain(c.answer) });
+                this.persistMem();
+            }
         } catch (e: any) {
             c.status = "error";
             c.msg = String(e?.message || e);
