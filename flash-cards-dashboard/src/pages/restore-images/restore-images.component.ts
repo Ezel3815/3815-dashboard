@@ -29,7 +29,8 @@ interface Row {
     bg: boolean;
     customBlob: Blob | null;
     idea: string; // main idea of the card, written by the AI
-    terms: string[]; // English search terms chosen by the AI
+    terms: string[]; // English search terms chosen by the AI (searched first)
+    local: string; // same subject in the card's own language (fallback search only)
     rec: number; // index of the picture the AI recommends (-1 = none)
     why: string; // short reason from the AI
 }
@@ -87,7 +88,7 @@ const BG_PUBLIC_PATHS = [
             <label>Gemini API key
                 <input [(ngModel)]="apiKey" (ngModelChange)="saveAi()" type="password" style="width:170px" />
             </label>
-            <label class="chk"><input type="checkbox" [(ngModel)]="useAi" (ngModelChange)="saveAi()" /> AI reads each card, searches the web and recommends a picture</label>
+            <label class="chk"><input type="checkbox" [(ngModel)]="useAi" (ngModelChange)="saveAi()" /> AI reads each card, searches the web in English and recommends a picture</label>
             <button (click)="load(false)" [disabled]="busy">Load cards</button>
             @if (busy) { <span class="spin"></span><span class="small">Working…</span> }
         </div>
@@ -174,7 +175,7 @@ const BG_PUBLIC_PATHS = [
                         }
                     </div>
                     <div class="row">
-                        <input [(ngModel)]="r.query" dir="rtl" (keyup.enter)="search(r, false)" />
+                        <input [(ngModel)]="r.query" dir="auto" (keyup.enter)="search(r, false)" />
                         <button (click)="search(r, false)" [disabled]="busy">Search</button>
                     </div>
                     <div class="row">
@@ -365,6 +366,7 @@ export class RestoreImagesComponent {
                 bg: this.removeBg,
                 idea: "",
                 terms: [],
+                local: "",
                 rec: -1,
                 why: "",
             };
@@ -410,11 +412,11 @@ export class RestoreImagesComponent {
     private async aiPlan(rows: Row[]) {
         const cards = rows.map((r) => ({ id: r.id, card: this.cardText(r) }));
         const prompt = `
-You help find a good picture for medical flashcards. For each card below:
+You help find a good picture for medical flashcards. The cards may be in any language (often Arabic), but the picture search happens in ENGLISH, because English Wikipedia and Wikimedia Commons have far better pictures. For each card below:
 1. Read the whole card and work out its MAIN IDEA: the one thing a picture should show (an organ, structure, drug, organism, disease sign, instrument, diagram...). Ignore side details.
-2. Say it in "idea" in a few words, in the card's own language.
-3. "en_terms": 1-3 short ENGLISH search phrases that would find a picture of exactly that thing on Wikipedia / Wikimedia Commons (use the proper English medical name; most specific first).
-4. "local_term": the same subject as a short search phrase in the card's own language (copy the card's language; if it is English, repeat the English term).
+2. "idea": the main idea in a few ENGLISH words.
+3. "en_terms": 2-3 short ENGLISH search phrases, most specific first, using the proper English medical name (e.g. "Brachial plexus anatomy", then "Brachial plexus", then "Brachial plexus diagram"). Never put the card's non-English words here.
+4. "local_term": the same subject as a short phrase in the card's own language (used only as a fallback; if the card is English, repeat the English term).
 Return ONLY a JSON array: [{"id": 1, "idea": "...", "en_terms": ["..."], "local_term": "..."}]
 
 Cards:
@@ -442,8 +444,11 @@ ${JSON.stringify(cards)}`.trim();
             if (!r) continue;
             r.idea = String(o.idea ?? "");
             r.terms = (Array.isArray(o.en_terms) ? o.en_terms : []).map(String).filter(Boolean).slice(0, 3);
-            if (r.terms.length) r.en = r.terms[0];
-            if (o.local_term && String(o.local_term).trim()) r.query = String(o.local_term).trim();
+            if (r.terms.length) {
+                r.en = r.terms[0];
+                r.query = r.terms[0]; // the search box shows the English search
+            }
+            if (o.local_term && String(o.local_term).trim()) r.local = String(o.local_term).trim();
         }
     }
 
@@ -558,6 +563,7 @@ ${JSON.stringify(list)}`.trim();
         for (const r of this.rows) {
             r.query = this.queryFor(r);
             r.terms = []; // you picked a field yourself: search with that text, not the AI's terms
+            r.local = "";
         }
         this.pool(this.rows, 4, (r) => this.search(r, false, true));
     }
@@ -670,26 +676,36 @@ ${JSON.stringify(list)}`.trim();
         let found: Cand[] = [];
         if (!more) {
             if (!batch) {
-                r.terms = []; // you typed this search yourself: use exactly your words
+                // you typed this search yourself: use exactly your words (English text goes to the English search)
+                const latin = /[a-z]/i.test(r.query) && !/[\u0600-\u06FF]/.test(r.query);
+                r.terms = latin ? [r.query.trim()] : [];
+                r.local = "";
+                if (!latin && this.aiOn()) {
+                    // you typed Arabic: the AI turns it into English search phrases first
+                    try {
+                        r.terms = await this.aiToEnglish(r.query);
+                    } catch {}
+                    if (r.terms.length) r.en = r.terms[0];
+                }
                 r.rec = -1;
                 r.why = "";
             }
-            let fromAi: Cand[] = [];
+            // 1) English first: English Wikipedia + Wikimedia Commons with the AI's English terms
             for (const t of r.terms) {
-                // the AI's English terms: English Wikipedia + Commons
                 try {
-                    fromAi = fromAi.concat(await this.enWiki(t));
+                    found = found.concat(await this.enWiki(t));
                 } catch {}
                 try {
-                    fromAi = fromAi.concat(await this.commonsSearch(t));
+                    found = found.concat(await this.commonsSearch(t));
                 } catch {}
             }
-            try {
-                const w = await this.wiki(r.query);
-                found = fromAi.concat(w.cands);
-                if (!r.terms.length) r.en = w.en;
-            } catch {
-                found = fromAi;
+            // 2) fallback: Arabic Wikipedia, only when English found little (or there are no English terms)
+            if (found.length < 4 || !r.terms.length) {
+                try {
+                    const w = await this.wiki(r.local || r.query);
+                    found = found.concat(w.cands);
+                    if (!r.terms.length) r.en = w.en;
+                } catch {}
             }
             if (found.length < 4 && r.en) {
                 try {
@@ -714,6 +730,17 @@ ${JSON.stringify(list)}`.trim();
                 await this.aiRecommend([r]);
             } catch {}
         }
+    }
+
+    private async aiToEnglish(text: string): Promise<string[]> {
+        const { data } = await geminiJson({
+            apiKey: this.apiKey,
+            model: this.GEMINI_MODEL,
+            prompt: `Turn this medical search phrase into 1-3 precise ENGLISH phrases for finding a picture of it on Wikipedia / Wikimedia Commons (standard English name first, then a picture-oriented variant such as "... diagram"). Return ONLY a JSON array of strings.\n\nPhrase: ${text}`,
+            schema: { type: "ARRAY", items: { type: "STRING" } },
+            maxTokens: 300,
+        });
+        return (Array.isArray(data) ? data : []).map(String).filter(Boolean).slice(0, 3);
     }
 
     // English Wikipedia full-text search -> lead photo of each matching article
