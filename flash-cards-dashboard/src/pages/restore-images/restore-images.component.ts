@@ -1,735 +1,854 @@
-import { Component } from "@angular/core";
+import { Component, HostListener } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { HttpClient } from "@angular/common/http";
-import { MatProgressSpinnerModule } from "@angular/material/progress-spinner";
 import { firstValueFrom } from "rxjs";
 import { ENV } from "../../environments/environment";
 import { AuthService } from "../../services/http-services/auth.service";
-import { CardEditorComponent } from "../../components/card-editor/card-editor.component";
-import { cleanCardHtml } from "../../utils/card-html";
 import { geminiJson } from "../../utils/gemini-json";
 
-interface DraftCard {
-    question: string;
-    answer: string;
-    suggested_deck: string;
-    status: "pending" | "saving" | "saved" | "error";
+interface Cand {
+    thumb: string;
+    title: string;
+    src: string;
+    lic: string;
+}
+interface Row {
+    id: number;
+    deck: string;
+    side: "front" | "back";
+    fields: { path: string; raw: string; value: string }[];
+    query: string;
+    en: string;
+    cands: Cand[];
+    sel: number;
+    skip: boolean;
+    status: "searching" | "ready" | "none" | "working" | "done" | "error";
     msg: string;
+    customUrl: string;
+    bg: boolean;
+    customBlob: Blob | null;
+    idea: string; // main idea of the card, written by the AI
+    terms: string[]; // English search terms chosen by the AI
+    rec: number; // index of the picture the AI recommends (-1 = none)
+    why: string; // short reason from the AI
 }
 
-interface MissedItem {
-    location: string;
-    topic: string;
-    detail: string;
-    pick: boolean;
-}
-
-interface Coverage {
-    percent: number;
-    summary: string;
-    missed: MissedItem[];
-}
-
-// What the importer remembers about one file (kept in this browser)
-interface FileMemory {
-    saved: { q: string; a: string }[];
-    rejected: string[];
-}
+// Background-removal library, loaded from a CDN only when needed (no npm
+// install). Tries the newer build first, then an older one known to work.
+const BG_VERSION = "1.5.8";
+const BG_URLS = [
+    `https://cdn.jsdelivr.net/npm/@imgly/background-removal@${BG_VERSION}/dist/index.mjs`,
+    `https://esm.sh/@imgly/background-removal@${BG_VERSION}`,
+];
+// Where the ~40MB model itself is downloaded from. staticimgly.com is the
+// library's own default and is tried first; the jsdelivr copy is a fallback
+// for networks that can't reach staticimgly.com.
+const BG_PUBLIC_PATHS = [
+    undefined,
+    `https://cdn.jsdelivr.net/npm/@imgly/background-removal-data@${BG_VERSION}/dist/`,
+];
 
 @Component({
-    selector: "app-ai-card-import",
+    selector: "app-restore-images",
     standalone: true,
-    imports: [CommonModule, FormsModule, MatProgressSpinnerModule, CardEditorComponent],
+    imports: [CommonModule, FormsModule],
     template: `
         <div class="bar">
-            <label>Gemini API key (free, from aistudio.google.com)
-                <input [(ngModel)]="apiKey" (ngModelChange)="saveKey()" type="password" style="width:260px" />
-            </label>
-            <label>Search deck by name
-                <input [(ngModel)]="deckSearch" placeholder="type to filter…" style="width:180px" dir="auto" />
-            </label>
             <label>Deck
                 <select [(ngModel)]="deckId" style="min-width:220px" dir="rtl">
-                    <option [ngValue]="null">Choose a deck…</option>
-                    @for (d of filteredDecks(); track d.id) {
-                        <option [ngValue]="d.id">{{ deckSearch ? d.path : d.label }}</option>
+                    <option [ngValue]="null">All decks</option>
+                    @for (d of deckOptions; track d.id) {
+                        <option [ngValue]="d.id">{{ d.label }}</option>
                     }
                 </select>
             </label>
-            <label>File (image or PDF)
-                <input type="file" accept="application/pdf,image/*" (change)="onFile($event)" />
+            <label>Extra search words
+                <input [(ngModel)]="hint" dir="rtl" placeholder="وراثة" style="width:110px" />
             </label>
+            <label>Cards
+                <select [(ngModel)]="mode">
+                    <option value="broken">Lost old picture</option>
+                    <option value="missing">No picture at all</option>
+                </select>
+            </label>
+            @if (mode === "missing") {
+                <label>Picture side
+                    <select [(ngModel)]="defaultSide">
+                        <option value="back">back</option>
+                        <option value="front">front</option>
+                    </select>
+                </label>
+            }
+            <label>Per page
+                <input type="number" [(ngModel)]="limit" min="1" max="100" style="width:60px" />
+            </label>
+            <label class="chk"><input type="checkbox" [(ngModel)]="removeBg" (ngModelChange)="setAllBg()" /> Remove background (all cards)</label>
+            <label>Gemini API key
+                <input [(ngModel)]="apiKey" (ngModelChange)="saveAi()" type="password" style="width:170px" />
+            </label>
+            <label class="chk"><input type="checkbox" [(ngModel)]="useAi" (ngModelChange)="saveAi()" /> AI reads each card, searches the web and recommends a picture</label>
+            <button (click)="load(false)" [disabled]="busy">Load cards</button>
+            @if (busy) { <span class="spin"></span><span class="small">Working…</span> }
         </div>
 
-        <div class="bar">
-            <label class="grow">Tell the AI what you want (optional)
-                <textarea
-                    [(ngModel)]="instructions"
-                    (ngModelChange)="saveInstructions()"
-                    rows="3"
-                    dir="auto"
-                    placeholder="e.g. Focus on drug side effects, write the cards in Arabic, keep medical terms in English…"
-                ></textarea>
-            </label>
-            <label>How many cards?
-                <input
-                    type="number"
-                    min="1"
-                    max="200"
-                    [(ngModel)]="cardCount"
-                    placeholder="Auto"
-                    style="width:110px"
-                />
-                <span class="hint">Leave empty to let the AI decide</span>
-            </label>
-            <button class="primary" (click)="extract()" [disabled]="busy || !file || !apiKey">
-                {{ busy ? "Working…" : "Extract Cards" }}
-            </button>
-        </div>
-
-        <div class="bar colors">
-            <label class="check">
-                <input type="checkbox" [(ngModel)]="colorize" (ngModelChange)="saveColors()" />
-                Let the AI colour the answers
-            </label>
-            <label>Answer colour
-                <input type="color" [(ngModel)]="mainColor" (ngModelChange)="saveColors()" [disabled]="!colorize" style="width:52px;height:34px;padding:0" />
-            </label>
-            <label>Key-term colour
-                <input type="color" [(ngModel)]="hiColor" (ngModelChange)="saveColors()" [disabled]="!colorize" style="width:52px;height:34px;padding:0" />
-            </label>
-            @if (colorize) {
-                <div class="sample" dir="auto">
-                    <span class="small">Sample:</span>
-                    <b>Question</b> →
-                    <span [style.color]="mainColor"><b>The answer, with a <span [style.color]="hiColor">key term</span> picked by the AI</b></span>
+        @if (aiMsg) { <p class="warn">{{ aiMsg }}</p> }
+        @if (total !== null) {
+            <p class="info">
+                {{ total }} cards still need a picture. Showing {{ rows.length }}.
+                Green border = will be saved. Click another thumbnail to change,
+                or "Skip" to leave the card alone.
+            </p>
+            <div class="prog">
+                <progress [value]="savedIds.size" [max]="savedIds.size + total"></progress>
+                <div class="info">
+                    <b>{{ savedIds.size }}</b> done · <b>{{ total }}</b> left · {{ savedIds.size + total }} in total
+                    ({{ deckId === null ? "all decks" : "this deck" }}, {{ mode === "broken" ? "lost old picture" : "no picture at all" }})
+                </div>
+                <div class="row">
+                    <button (click)="resetProgress()">Reset counter</button>
+                    <span class="small">Cards you skip stay in "left".</span>
+                </div>
+                @if (total === 0) { <p class="info ok">Nothing left here ✓</p> }
+            </div>
+        }
+        @if (paths.length) {
+            <div class="bar">
+                <label>Search using this card field
+                    <select [(ngModel)]="field" (ngModelChange)="onField()">
+                        <option value="">Auto (shortest text)</option>
+                        @for (p of paths; track p.path) {
+                            <option [value]="p.path">{{ p.path }} - {{ p.sample }}</option>
+                        }
+                    </select>
+                </label>
+            </div>
+            <details>
+                <summary class="small">Raw data of the first card (send me this if fields look wrong)</summary>
+                <pre dir="ltr" class="small">{{ firstRaw }}</pre>
+            </details>
+        }
+        @if (busy) {
+            <div class="progress">
+                <span class="spin"></span>
+                Saving card {{ doneCount + 1 }} of {{ todoCount }}
+                ({{ todoCount ? ((doneCount / todoCount) * 100 | number: "1.0-0") : 0 }}%)
+                — first one is slow (downloading the cutout tool), please keep this tab open.
+            </div>
+        }
+        <div class="grid">
+            @for (r of rows; track r.id) {
+                <div class="card" (mouseenter)="activeId = r.id" (click)="activeId = r.id" [class.skip]="r.skip" [class.done]="r.status === 'done'" [class.err]="r.status === 'error'">
+                    <div class="flds" dir="auto">
+                        @for (f of r.fields; track f.path) {
+                            <div [class.used]="f.path === field"><b>{{ f.path }}:</b> {{ f.value }}</div>
+                        }
+                    </div>
+                    @if (r.idea) { <div class="idea" dir="auto">💡 Main idea: {{ r.idea }}</div> }
+                    <div class="small">#{{ r.id }} - {{ r.deck }} - {{ r.side }}</div>
+                    <div class="main" tabindex="0" (paste)="onPaste($event, r)" (dragover)="$event.preventDefault()" (drop)="onDrop($event, r)">
+                        @if (r.status === "working") {
+                            <span class="spin"></span>
+                        } @else if (r.customUrl) {
+                            <img [src]="r.customUrl" title="Your picture" />
+                        } @else if (r.cands.length) {
+                            <img [src]="r.cands[r.sel].thumb" [title]="r.cands[r.sel].title + ' (' + r.cands[r.sel].lic + ')'" />
+                        } @else {
+                            <span class="small">{{ r.status === "searching" ? "Searching..." : "No picture found" }}</span>
+                        }
+                    </div>
+                    <div class="small">Own picture: point at this card and press Ctrl+V, or choose a saved file:</div>
+                    <input type="file" accept="image/*" class="small" (change)="onFile($event, r)" />
+                    @if (r.customUrl) {
+                        <div class="small">Your own picture</div>
+                    } @else if (r.cands.length) {
+                        <div class="small" dir="auto">
+                            @if (r.sel === r.rec) { <b class="star">★ AI pick</b> }
+                            Matched: {{ r.cands[r.sel].title }}
+                        </div>
+                    }
+                    @if (r.why) { <div class="small why" dir="auto">{{ r.why }}</div> }
+                    <div class="thumbs">
+                        @for (c of r.cands; track c.thumb; let i = $index) {
+                            <img [src]="c.thumb" [class.on]="i === r.sel" [class.rec]="i === r.rec" [title]="(i === r.rec ? '★ AI pick: ' : '') + c.title" (click)="r.sel = i; r.skip = false; r.customUrl = ''; r.customBlob = null; r.status = 'ready'" />
+                        }
+                    </div>
+                    <div class="row">
+                        <input [(ngModel)]="r.query" dir="rtl" (keyup.enter)="search(r, false)" />
+                        <button (click)="search(r, false)" [disabled]="busy">Search</button>
+                    </div>
+                    <div class="row">
+                        <button (click)="search(r, true)" [disabled]="busy">More (Openverse)</button>
+                        <a [href]="googleUrl(r)" target="_blank" rel="noopener">Google Images</a>
+                        <button (click)="r.skip = !r.skip">{{ r.skip ? "Include" : "Skip" }}</button>
+                    </div>
+                    <label class="small"><input type="checkbox" [(ngModel)]="r.bg" /> Remove background (this card)</label>
+                    <div class="small" [class.ok]="r.status === 'done'">{{ r.status === "done" ? "✓ Saved" : r.status }} {{ r.msg }}</div>
                 </div>
             }
         </div>
 
-        @if (busy) {
-            <div class="loading" role="status">
-                <mat-spinner diameter="28"></mat-spinner>
-                <div>
-                    <b>The AI is reading your file and writing cards…</b>
-                    @if (progress) { <div class="small"><b>{{ progress }}</b></div> }
-                    <div class="small">{{ elapsed }}s · big requests run in batches and can take a few minutes. Keep this page open.</div>
-                </div>
-            </div>
+        @if (bgErrors.length) {
+            <p class="warn">Background removal problem: {{ bgErrors.join(" || ") }}</p>
         }
-
-        @if (notice) { <p class="info">{{ notice }}</p> }
-        @if (error) {
-            <p class="warn">{{ error }}</p>
+        @if (summary) {
+            <p class="info"><b>{{ summary }}</b></p>
         }
-
-        @if (fp && (madeCount() > 0 || mem.rejected.length)) {
-            <div class="check">
-                <div class="info">
-                    <b>What the AI remembers about this file:</b>
-                    {{ mem.saved.length }} cards saved · {{ drafts.length }} drafts waiting · {{ mem.rejected.length }} rejected
-                </div>
-                <div class="actions">
-                    <button (click)="checkCoverage()" [disabled]="busy || checking || filling || !apiKey || (!source && !file) || !madeCount()">
-                        {{ checking ? "Reading the file again…" : "Check what the AI missed" }}
-                    </button>
-                    @if (!source && !file) { <span class="warn">Choose the same file again to run the check</span> }
-                </div>
-                @if (coverage) {
-                    <p class="info"><b>≈ {{ coverage.percent }}% of the file is covered.</b> {{ coverage.summary }}</p>
-                    @if (coverage.missed.length) {
-                        <p class="info">{{ coverage.missed.length }} piece(s) of information were not turned into cards. Untick anything you don't need:</p>
-                        <div class="missed">
-                            @for (m of coverage.missed; track m) {
-                                <label class="m" dir="auto">
-                                    <input type="checkbox" [(ngModel)]="m.pick" />
-                                    <span><b>{{ m.topic }}</b> <span class="loc">({{ m.location }})</span><br />{{ m.detail }}</span>
-                                </label>
-                            }
-                        </div>
-                        <div class="actions">
-                            <button class="primary" (click)="fillGaps()" [disabled]="filling || checking || !pickedCount() || !apiKey">
-                                {{ filling ? "Writing cards…" : "Generate cards from the missed info (" + pickedCount() + ")" }}
-                            </button>
-                        </div>
-                    } @else {
-                        <p class="info ok">Nothing important was missed ✓</p>
-                    }
-                }
-            </div>
+        @if (rows.length) {
+            <div class="actions"><ng-container *ngTemplateOutlet="actionsTpl" /></div>
         }
-
-        @if (drafts.length) {
-            <p class="info">{{ drafts.length }} draft cards. Edit anything wrong, then approve.</p>
-            <div class="actions">
-                <button class="primary" (click)="approveAll()" [disabled]="saving || !deckId">
-                    {{ saving ? "Saving…" : "Approve all (" + pendingCount() + ")" }}
-                </button>
-                @if (!deckId) { <span class="warn">Pick a deck first</span> }
-            </div>
-            <div class="grid">
-                @for (c of drafts; track c; let i = $index) {
-                    <div class="card" [class.done]="c.status === 'saved'" [class.err]="c.status === 'error'">
-                        <div class="small">Deck guess: {{ c.suggested_deck || "—" }}</div>
-                        <app-card-editor
-                            [(question)]="c.question"
-                            [(answer)]="c.answer"
-                            [apiKey]="apiKey"
-                            [model]="modelName"
-                            [mainColor]="mainColor"
-                            [hiColor]="hiColor"
-                            [disabled]="c.status === 'saving' || c.status === 'saved'"
-                        ></app-card-editor>
-                        <div class="row">
-                            <button (click)="approveOne(c)" [disabled]="c.status === 'saving' || c.status === 'saved' || !deckId">
-                                {{ c.status === 'saved' ? '✓ Saved' : c.status === 'saving' ? 'Saving…' : 'Approve' }}
-                            </button>
-                            <button (click)="reject(i)" [disabled]="c.status === 'saving'">Reject</button>
-                        </div>
-                        @if (c.msg) { <div class="small" [class.ok]="c.status === 'saved'">{{ c.msg }}</div> }
-                    </div>
-                }
-            </div>
-        }
+        <ng-template #actionsTpl>
+            <button class="primary" (click)="approve()" [disabled]="busy">Approve page ({{ readyCount() }})</button>
+            <button (click)="load(true)" [disabled]="busy">Next page</button>
+            @if (busy) {
+                <span>Saving {{ doneCount }} / {{ todoCount }} - keep this tab open</span>
+            }
+        </ng-template>
     `,
     styles: [
         `
-            :host { display: block; padding: 8px 40px 32px; }
-            .bar { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px; }
+            .bar { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 8px; }
             .bar label { display: flex; flex-direction: column; font-size: 12px; gap: 2px; }
-            .bar .grow { flex: 1; min-width: 300px; }
-            .bar .grow textarea { width: 100%; font-size: 14px; }
-            .colors { align-items: center; }
-            .check { flex-direction: row !important; align-items: center; gap: 6px; font-size: 14px !important; }
-            .sample { padding: 8px 12px; border: 1px dashed #cbd5e1; border-radius: 8px; background: #f8fafc; font-size: 14px; }
-            .hint { font-size: 11px; color: var(--mk-text-soft); }
-            .loading { display: flex; align-items: center; gap: 14px; padding: 12px 16px; margin-bottom: 12px; background: var(--mk-accent-soft); border: 1px solid #c7d2fe; border-radius: var(--mk-radius); }
-            .info { font-size: 13px; } .warn { color: #92400e; font-size: 13px; }
+            .bar .chk { flex-direction: row; align-items: center; gap: 4px; }
+            .info { font-size: 13px; } .warn { color: #b26a00; font-size: 13px; }
+            .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+            .card { border: 3px solid #43a047; border-radius: 8px; padding: 6px; display: flex; flex-direction: column; gap: 4px; background: #fff; }
+            .card.skip { border-color: #bbb; opacity: 0.6; }
+            .card.done { border-color: #1565c0; } .card.err { border-color: #c62828; }
+            .ok { color: #2e7d32; font-weight: 700; }
+            .prog { display: flex; flex-direction: column; gap: 4px; max-width: 700px; margin: 6px 0 10px; }
+            .prog progress { width: 100%; height: 10px; }
+            .flds { font-size: 13px; min-height: 22px; max-height: 96px; overflow: auto; }
+            .flds .used { background: #e8f5e9; font-weight: 600; }
+            .small { font-size: 11px; color: #666; }
+            .main { height: 150px; display: flex; align-items: center; justify-content: center;
+                background: repeating-conic-gradient(#eee 0% 25%, #fff 0% 50%) 50% / 16px 16px; }
+            .main img { max-width: 100%; max-height: 150px; }
+            .thumbs { display: flex; gap: 3px; flex-wrap: wrap; }
+            .thumbs img { width: 38px; height: 38px; object-fit: cover; cursor: pointer; border: 2px solid transparent; }
+            .thumbs img.on { border-color: #43a047; }
+            .thumbs img.rec { outline: 2px solid #f9a825; }
+            .idea { font-size: 12px; background: #fff8e1; border-radius: 4px; padding: 3px 6px; }
+            .why { font-style: italic; }
+            .star { color: #b26a00; }
+            .main:focus { outline: 2px solid #1565c0; }
+            .row { display: flex; gap: 4px; align-items: center; } .row input { flex: 1; min-width: 0; }
             .actions { display: flex; gap: 12px; align-items: center; padding: 8px 0; }
-            .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 10px; }
-            .card { border: 1px solid var(--mk-border); border-radius: var(--mk-radius); box-shadow: var(--mk-shadow); padding: 8px; display: flex; flex-direction: column; gap: 6px; background: #fff; }
-            .card.done { border-color: #15803d; } .card.err { border-color: #b91c1c; }
-            .card textarea { width: 100%; font-size: 13px; }
-            .small { font-size: 11px; color: var(--mk-text-soft); display: flex; flex-direction: column; gap: 2px; }
-            .ok { color: #15803d; font-weight: 700; }
-            .row { display: flex; gap: 6px; }
-            button { cursor: pointer; padding: 6px 10px; }
-            .primary { background: var(--mk-accent); color: #fff; border: 0; border-radius: 8px; }
-            .check { border: 1px solid var(--mk-border); border-radius: var(--mk-radius); padding: 10px 14px; margin-bottom: 14px; background: #fff; }
-            .missed { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; padding: 4px 0; }
-            .missed .m { flex-direction: row; align-items: flex-start; gap: 8px; font-size: 13px; padding: 6px 8px; border: 1px solid #fde68a; background: #fffbeb; border-radius: 6px; }
-            .loc { font-size: 11px; color: var(--mk-text-soft); }
+            .actions.top { position: sticky; top: 0; background: #fff; z-index: 5; border-bottom: 1px solid #ddd; }
+            .spin { display: inline-block; width: 14px; height: 14px; border: 2px solid #ccc; border-top-color: #1565c0;
+                border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: middle; }
+            .main .spin { width: 24px; height: 24px; border-width: 3px; }
+            @keyframes spin { to { transform: rotate(360deg); } }
+            .progress { position: sticky; top: 40px; z-index: 4; background: #e3f2fd; border: 1px solid #90caf9;
+                border-radius: 6px; padding: 6px 10px; font-size: 13px; display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+            button { cursor: pointer; padding: 6px 10px; } .primary { background: #43a047; color: #fff; border: 0; border-radius: 4px; }
         `,
     ],
 })
-export class AiCardImportComponent {
-    apiKey = "";
+export class RestoreImagesComponent {
     deckId: number | null = null;
-    deckOptions: { id: number; label: string; path: string }[] = [];
-    deckSearch = "";
-    file: File | null = null;
+    deckOptions: { id: number; label: string }[] = [];
+    field = ""; // which card field to search with ("" = auto)
+    paths: { path: string; sample: string }[] = [];
+    firstRaw = "";
+    activeId: number | null = null; // card the mouse touched last (target of Ctrl+V)
+    hint = ""; // extra words added to every search, e.g. وراثة
+    mode: "broken" | "missing" = "broken";
+    defaultSide: "front" | "back" = "back";
+    limit = 10; // start small; raise to 50 after the test
+    removeBg = true;
+    rows: Row[] = [];
+    total: number | null = null;
+    nextAfter: number | null = null;
     busy = false;
-    saving = false;
-    error = "";
-    drafts: DraftCard[] = [];
-    instructions = "";
-    colorize = true;
-    mainColor = "#009688";
-    hiColor = "#673ab7";
-    cardCount: number | null = null;
-    elapsed = 0;
-    progress = "";
-    notice = "";
-    private readonly BATCH = 25;
-    // ---- memory + completeness check ----
-    fp = ""; // fingerprint of the chosen file (name + size)
-    source: { base64: string; mime: string; fp: string } | null = null; // file kept in memory for the check
-    mem: FileMemory = { saved: [], rejected: [] };
-    coverage: Coverage | null = null;
-    checking = false;
-    filling = false;
-    truncated = false; // true if Gemini ever cut its answer off while extracting
-    private timer: any;
-
+    bgErrors: string[] = [];
+    summary = "";
+    doneCount = 0;
+    todoCount = 0;
+    savedIds = new Set<number>(); // cards that got their picture saved (remembered in this browser, per deck + mode)
+    // ---- AI helper: reads the card, searches the web, recommends a picture ----
+    apiKey = "";
+    useAi = true;
+    aiMsg = "";
     private readonly GEMINI_MODEL = "gemini-3.5-flash-lite";
-    get modelName() {
-        return this.GEMINI_MODEL;
-    }
-    private readonly PROMPT = `
-You are helping build flashcards for a medical-education app from the attached document/image.
-Read all the content and extract the important, testable facts as flashcards.
-Skip filler text, headers, and anything too trivial to quiz on.
-Prefer clear, atomic questions (one fact per card) over broad ones.
-
-Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape:
-[
-  { "question": "...", "answer": "...", "suggested_deck": "..." }
-]
-"suggested_deck" is a short topic guess (e.g. "Cardiology"), just for your own reference.
-`.trim();
+    private bgMods: any[] = [];
+    private bgIdx = 0;
 
     constructor(
         private http: HttpClient,
         private auth: AuthService,
     ) {
         try {
+            this.field = localStorage.getItem("restore_field") || "";
             this.apiKey = localStorage.getItem("gemini_api_key") || "";
-            this.instructions = localStorage.getItem("ai_import_instructions") || "";
-            const c = JSON.parse(localStorage.getItem("ai_import_colors") || "null");
-            if (c) {
-                this.colorize = c.colorize !== false;
-                this.mainColor = c.main || this.mainColor;
-                this.hiColor = c.hi || this.hiColor;
-            }
+            this.useAi = localStorage.getItem("restore_use_ai") !== "0";
         } catch {}
         this.loadDecks();
-    }
-
-    saveInstructions() {
-        try {
-            localStorage.setItem("ai_import_instructions", this.instructions);
-        } catch {}
-    }
-
-    saveColors() {
-        try {
-            localStorage.setItem(
-                "ai_import_colors",
-                JSON.stringify({ colorize: this.colorize, main: this.mainColor, hi: this.hiColor }),
-            );
-        } catch {}
-    }
-
-    private plain(html: string) {
-        return (html ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
-    }
-
-    // want = cards to ask for in THIS request (0 = let the AI decide), existing = cards already made
-    private buildPrompt(want = 0, existing: string[] = [], batch = 1, target = 0) {
-        const parts = [this.PROMPT];
-        if (want > 0) {
-            parts.push(
-                `Create exactly ${want} NEW flashcards in this request (the overall goal is ${target} cards from this material${batch > 1 ? `; this is batch ${batch}` : ""}). Cover different facts from the cards already created. If the material has no more testable facts, return fewer or an empty array []. Never invent facts and never pad with trivial cards.`,
-            );
-            if (existing.length) {
-                parts.push(
-                    "Already created (do NOT repeat or rephrase these):\n" +
-                        existing.map((q) => "- " + q.slice(0, 90)).join("\n"),
-                );
-            }
-        }
-        parts.push(...this.styleParts());
-        return parts.join("\n\n");
-    }
-
-    /** Colour/format rules + the user's own instructions, added to every prompt. */
-    private styleParts(): string[] {
-        const out: string[] = [];
-        if (this.colorize) {
-            out.push(
-                `Formatting: the text of "question" and "answer" is simple HTML. Use ONLY the tags <b>, <i>, <u>, <br> and <span style="color: #rrggbb;">, and keep it valid.
-- "question": wrap the whole question in <b>...</b>, with no colour.
-- "answer": wrap the whole answer as <span style="color: ${this.mainColor};"><b>...</b></span>.
-- Inside the answer, YOU decide which 1-3 words matter most (the actual answer term, a drug or structure name, a key number, a critical qualifier) and wrap only those in <span style="color: ${this.hiColor};">...</span> inside the answer. Never colour the whole answer with that second colour.
-- Use only these two colours, ${this.mainColor} and ${this.hiColor}.`,
-            );
-        }
-        const extra = this.instructions.trim();
-        if (extra) {
-            out.push(
-                `Extra instructions from the user (follow them, but still return ONLY the JSON array in the shape above):\n${extra}`,
-            );
-        }
-        return out;
-    }
-
-    saveKey() {
-        try {
-            localStorage.setItem("gemini_api_key", this.apiKey);
-        } catch {}
+        this.load(false); // auto-load the first page on open, no need to click "Load cards"
     }
 
     async loadDecks() {
         const roots: any[] = await firstValueFrom(
             this.http.get<any[]>(`${ENV.BASE_URL}/decks/hierarchy`),
         );
-        const flat: { id: number; label: string; path: string }[] = [];
-        const walk = (d: any, trail: string[]) => {
-            if (d.by_admin === false) return; // hide decks created by regular users
-            const names = [...trail, d.title];
-            flat.push({ id: d.id, label: "— ".repeat(trail.length) + d.title, path: names.join(" › ") });
-            for (const c of d.children ?? []) walk(c, names);
+        const flat: { id: number; label: string }[] = [];
+        const walk = (d: any, depth: number) => {
+            flat.push({ id: d.id, label: "— ".repeat(depth) + d.title });
+            for (const c of d.children ?? []) walk(c, depth + 1);
         };
-        for (const d of roots ?? []) walk(d, []);
+        for (const d of roots ?? []) walk(d, 0);
         this.deckOptions = flat;
     }
 
-    filteredDecks() {
-        const q = this.deckSearch.trim().toLowerCase();
-        if (!q) return this.deckOptions;
-        return this.deckOptions.filter((d) => d.id === this.deckId || d.path.toLowerCase().includes(q));
-    }
-
-    onFile(e: Event) {
-        const input = e.target as HTMLInputElement;
-        this.file = input.files?.[0] ?? null;
-        this.fp = this.file ? `${this.file.name}_${this.file.size}` : "";
-        if (this.source && this.source.fp !== this.fp) this.source = null;
-        this.coverage = null;
-        this.loadMem();
-    }
-
-    // ---------- memory: what was already made from this file ----------
-    private memKey() {
-        return `ai_import_mem_${this.fp}`;
-    }
-    private loadMem() {
-        this.mem = { saved: [], rejected: [] };
-        if (!this.fp) return;
+    saveAi() {
         try {
-            const m = JSON.parse(localStorage.getItem(this.memKey()) || "null");
-            if (m) this.mem = { saved: m.saved ?? [], rejected: m.rejected ?? [] };
+            localStorage.setItem("gemini_api_key", this.apiKey);
+            localStorage.setItem("restore_use_ai", this.useAi ? "1" : "0");
         } catch {}
     }
-    private persistMem() {
+
+    // ---- progress per deck + mode, remembered in this browser ----
+    private progressKey() {
+        return `restore_progress_${this.deckId ?? "all"}_${this.mode}`;
+    }
+    private loadProgress() {
+        this.savedIds = new Set();
         try {
-            localStorage.setItem(this.memKey(), JSON.stringify(this.mem));
+            const raw = JSON.parse(localStorage.getItem(this.progressKey()) || "[]");
+            if (Array.isArray(raw)) this.savedIds = new Set<number>(raw);
         } catch {}
     }
-    /** Every card made from this file that should count as "covered": saved ones + drafts still on screen. */
-    covered(): { q: string; a: string }[] {
-        return [
-            ...this.mem.saved,
-            ...this.drafts.map((d) => ({ q: this.plain(d.question), a: this.plain(d.answer) })),
-        ];
+    private persistProgress() {
+        try {
+            localStorage.setItem(this.progressKey(), JSON.stringify([...this.savedIds]));
+        } catch {}
     }
-    madeCount() {
-        return this.mem.saved.length + this.drafts.length;
+    resetProgress() {
+        if (!confirm("Reset the done counter for this selection? (Pictures already saved stay saved.)")) return;
+        this.savedIds = new Set();
+        this.persistProgress();
     }
-    pickedCount() {
-        return this.coverage?.missed.filter((m) => m.pick).length ?? 0;
+
+    readyCount() {
+        return this.rows.filter((r) => !r.skip && (r.status === "ready" || r.status === "error")).length;
     }
-    reject(i: number) {
-        const c = this.drafts[i];
-        if (!c) return;
-        if (this.fp) {
-            this.mem.rejected.push(this.plain(c.question));
-            this.persistMem();
-        }
-        this.drafts.splice(i, 1);
+    setAllBg() {
+        for (const r of this.rows) r.bg = this.removeBg;
     }
-    private seenSet() {
-        return new Set<string>([
-            ...this.drafts.map((d) => this.plain(d.question).toLowerCase()),
-            ...this.mem.saved.map((s) => s.q.toLowerCase()),
-            ...this.mem.rejected.map((q) => q.toLowerCase()),
-        ]);
-    }
-    private addDrafts(cards: { question: string; answer: string; suggested_deck?: string }[], max: number) {
-        const seen = this.seenSet();
-        const fresh: DraftCard[] = [];
-        for (const c of cards) {
-            if (fresh.length >= max) break;
-            if (typeof c?.question !== "string" || typeof c?.answer !== "string") continue;
-            const key = this.plain(c.question).toLowerCase();
-            if (!key || seen.has(key)) continue; // skip repeats
-            seen.add(key);
-            fresh.push({
-                question: this.colorize ? cleanCardHtml(c.question) : c.question,
-                answer: this.colorize ? cleanCardHtml(c.answer) : c.answer,
-                suggested_deck: c.suggested_deck ?? "",
-                status: "pending" as const,
+
+    async load(next: boolean) {
+        this.loadProgress();
+        const params: any = { mode: this.mode, limit: String(this.limit) };
+        if (this.deckId != null) params.deck_id = String(this.deckId);
+        if (next && this.nextAfter) params.after = String(this.nextAfter);
+        const res: any = await firstValueFrom(
+            this.http.get(`${ENV.BASE_URL}/image-restore`, { params }),
+        );
+        this.total = res.total;
+        this.nextAfter = res.next_after;
+        this.rows = res.cards.map((c: any): Row => {
+            const fields = this.leaves(c.data, "");
+            return {
+                id: c.id,
+                deck: c.deck_title ?? "",
+                side: c.side ?? this.defaultSide,
+                fields,
+                query: "",
+                en: "",
+                cands: [],
+                sel: 0,
+                skip: false,
+                status: "searching",
                 msg: "",
-            });
+                customUrl: "",
+                customBlob: null,
+                bg: this.removeBg,
+                idea: "",
+                terms: [],
+                rec: -1,
+                why: "",
+            };
+        });
+        this.firstRaw = this.rows.length ? JSON.stringify(res.cards[0].data, null, 1).slice(0, 1500) : "";
+        const seen = new Map<string, string>();
+        for (const r of this.rows)
+            for (const f of r.fields) if (!seen.has(f.path)) seen.set(f.path, f.value.slice(0, 30));
+        this.paths = [...seen].map(([path, sample]) => ({ path, sample }));
+        if (this.field && !seen.has(this.field)) this.field = "";
+        for (const r of this.rows) r.query = this.queryFor(r);
+        await this.runPipeline(this.rows);
+    }
+
+    // ---------- AI: understand the card -> web search -> recommend ----------
+    private aiOn() {
+        return this.useAi && !!this.apiKey.trim();
+    }
+    private cardText(r: Row) {
+        return r.fields.map((f) => f.value).join(" | ").slice(0, 500);
+    }
+
+    private async runPipeline(rows: Row[]) {
+        this.aiMsg = "";
+        if (this.aiOn()) {
+            try {
+                await this.aiPlan(rows); // 1 request for the whole page
+            } catch (e: any) {
+                this.aiMsg = "AI could not read the cards (using the plain guess instead): " + String(e?.message || e);
+            }
         }
-        this.drafts = [...this.drafts, ...fresh];
-        return fresh.length;
+        await this.pool(rows, 4, (r) => this.search(r, false, true));
+        if (this.aiOn()) {
+            try {
+                await this.aiRecommend(rows); // 1 request for the whole page
+            } catch (e: any) {
+                this.aiMsg += " AI could not rank the pictures: " + String(e?.message || e);
+            }
+        }
     }
 
-    private async ensureSource() {
-        if (this.source && this.source.fp === this.fp) return this.source;
-        if (!this.file) throw new Error("Choose the same file again first.");
-        this.source = { base64: await this.fileToBase64(this.file), mime: this.file.type, fp: this.fp };
-        return this.source;
-    }
+    // Step 1: the AI reads every card, finds its main idea and decides what to look for.
+    private async aiPlan(rows: Row[]) {
+        const cards = rows.map((r) => ({ id: r.id, card: this.cardText(r) }));
+        const prompt = `
+You help find a good picture for medical flashcards. For each card below:
+1. Read the whole card and work out its MAIN IDEA: the one thing a picture should show (an organ, structure, drug, organism, disease sign, instrument, diagram...). Ignore side details.
+2. Say it in "idea" in a few words, in the card's own language.
+3. "en_terms": 1-3 short ENGLISH search phrases that would find a picture of exactly that thing on Wikipedia / Wikimedia Commons (use the proper English medical name; most specific first).
+4. "local_term": the same subject as a short search phrase in the card's own language (copy the card's language; if it is English, repeat the English term).
+Return ONLY a JSON array: [{"id": 1, "idea": "...", "en_terms": ["..."], "local_term": "..."}]
 
-    // ---------- step 1: ask the AI what it left out ----------
-    async checkCoverage() {
-        this.checking = true;
-        this.error = "";
-        this.notice = "";
-        this.coverage = null;
-        try {
-            const src = await this.ensureSource();
-            const made = this.covered()
-                .map((c, i) => `${i + 1}. ${c.q.slice(0, 120)} => ${c.a.slice(0, 80)}`)
-                .join("\n");
-            const rejected = this.mem.rejected.length
-                ? `\nThe user REJECTED these cards on purpose, so do not report their topics as missed:\n${this.mem.rejected.map((q) => "- " + q.slice(0, 90)).join("\n")}`
-                : "";
-            const prompt = `
-You are auditing flashcards that were made from the attached document/image.
-
-Flashcards already made (question => short answer):
-${made}
-${rejected}
-
-Task: read the attached document again from start to end (page by page / section by section). Find every important, testable fact, definition, list item, number, mechanism, classification or exception that NO card above covers, even partly.
-- A fact counts as covered if a card tests it, even if worded differently.
-- Ignore headers, filler, repeated text and trivial details.
-- List at most 40 missed items, most important first. For each one, quote the key facts from the document in "detail" so cards can be written from it.
-- "location" is the page number or section title where it appears.
-- "coverage_percent" is your honest estimate (0-100) of how much of the document's testable content is already covered.
-- Write "topic", "detail" and "summary" in the same language as the document.
-Return ONLY JSON.`.trim();
-            const { data, truncated } = await geminiJson({
-                apiKey: this.apiKey,
-                model: this.GEMINI_MODEL,
-                prompt,
-                file: src,
-                schema: {
+Cards:
+${JSON.stringify(cards)}`.trim();
+        const { data } = await geminiJson({
+            apiKey: this.apiKey,
+            model: this.GEMINI_MODEL,
+            prompt,
+            schema: {
+                type: "ARRAY",
+                items: {
                     type: "OBJECT",
                     properties: {
-                        coverage_percent: { type: "NUMBER" },
-                        summary: { type: "STRING" },
-                        missed: {
-                            type: "ARRAY",
-                            items: {
-                                type: "OBJECT",
-                                properties: {
-                                    location: { type: "STRING" },
-                                    topic: { type: "STRING" },
-                                    detail: { type: "STRING" },
-                                },
-                                required: ["location", "topic", "detail"],
-                            },
-                        },
+                        id: { type: "INTEGER" },
+                        idea: { type: "STRING" },
+                        en_terms: { type: "ARRAY", items: { type: "STRING" } },
+                        local_term: { type: "STRING" },
                     },
-                    required: ["coverage_percent", "summary", "missed"],
+                    required: ["id", "idea", "en_terms", "local_term"],
                 },
-            });
-            const missed: MissedItem[] = (Array.isArray(data?.missed) ? data.missed : [])
-                .filter((m: any) => m && typeof m.detail === "string")
-                .map((m: any) => ({
-                    location: String(m.location ?? "?"),
-                    topic: String(m.topic ?? ""),
-                    detail: String(m.detail),
-                    pick: true,
-                }));
-            this.coverage = {
-                percent: Math.max(0, Math.min(100, Math.round(Number(data?.coverage_percent) || 0))),
-                summary: String(data?.summary ?? ""),
-                missed,
-            };
-            if (truncated) this.notice = "The list of missed items was long and got cut off. Generate cards for these, then check again to see the rest.";
-        } catch (e: any) {
-            this.error = "Check failed: " + String(e?.message || e);
-        } finally {
-            this.checking = false;
-        }
-    }
-
-    // ---------- step 2: write cards only for what was missed ----------
-    private buildGapPrompt(items: MissedItem[]) {
-        const parts = [
-            `You are helping build flashcards for a medical-education app from the attached document/image.
-An earlier pass already made cards, but the information below was MISSED. Find each item in the document (use the location hint) and write flashcards that cover it completely.
-Take facts from the document only; never invent anything. Prefer clear, atomic questions (one fact per card). One missed item can need more than one card.
-Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape:
-[ { "question": "...", "answer": "...", "suggested_deck": "..." } ]`,
-            "Missed information:\n" + items.map((m) => `- [${m.location}] ${m.topic}: ${m.detail}`).join("\n"),
-            "Already created (do NOT repeat or rephrase these):\n" +
-                this.covered().map((c) => "- " + c.q.slice(0, 90)).join("\n"),
-            ...this.styleParts(),
-        ];
-        return parts.join("\n\n");
-    }
-
-    async fillGaps() {
-        const items = this.coverage?.missed.filter((m) => m.pick) ?? [];
-        if (!items.length) return;
-        this.filling = true;
-        this.error = "";
-        this.notice = "";
-        let added = 0;
-        try {
-            const src = await this.ensureSource();
-            const CHUNK = 12;
-            for (let i = 0; i < items.length; i += CHUNK) {
-                const chunk = items.slice(i, i + CHUNK);
-                const { data } = await geminiJson({
-                    apiKey: this.apiKey,
-                    model: this.GEMINI_MODEL,
-                    prompt: this.buildGapPrompt(chunk),
-                    file: src,
-                });
-                added += this.addDrafts(Array.isArray(data) ? data : [], Infinity);
-                // these items are handled: take them off the missed list
-                this.coverage!.missed = this.coverage!.missed.filter((m) => !chunk.includes(m));
-            }
-            this.notice = `Added ${added} new draft cards from the missed information. Click "Check what the AI missed" again to confirm nothing is left.`;
-        } catch (e: any) {
-            this.error =
-                (added > 0 ? `Stopped after ${added} new cards (they are kept below). ` : "") +
-                "Generating from the missed info failed: " +
-                String(e?.message || e);
-        } finally {
-            this.filling = false;
-        }
-    }
-
-    pendingCount() {
-        return this.drafts.filter((d) => d.status === "pending" || d.status === "error").length;
-    }
-
-    private fileToBase64(file: File): Promise<string> {
-        return new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result).split(",")[1]);
-            reader.onerror = reject;
-            reader.readAsDataURL(file);
+            },
         });
+        for (const o of Array.isArray(data) ? data : []) {
+            const r = rows.find((x) => x.id === o?.id);
+            if (!r) continue;
+            r.idea = String(o.idea ?? "");
+            r.terms = (Array.isArray(o.en_terms) ? o.en_terms : []).map(String).filter(Boolean).slice(0, 3);
+            if (r.terms.length) r.en = r.terms[0];
+            if (o.local_term && String(o.local_term).trim()) r.query = String(o.local_term).trim();
+        }
     }
 
-    private parseCards(raw: string): { question: string; answer: string; suggested_deck?: string }[] {
-        const cleaned = raw.replace(/```json|```/g, "").trim();
+    // Step 3: the AI looks at what the web search found and recommends the best match.
+    // It judges by title, source and licence (it does not see the pictures), so you still confirm by eye.
+    private async aiRecommend(rows: Row[]) {
+        const list = rows
+            .filter((r) => r.cands.length > 0)
+            .map((r) => ({
+                id: r.id,
+                idea: r.idea || r.query,
+                card: this.cardText(r).slice(0, 250),
+                candidates: r.cands.map((c, i) => ({ i, title: c.title, licence: c.lic })),
+            }));
+        if (!list.length) return;
+        const prompt = `
+For each flashcard below, choose the candidate picture that best shows the card's MAIN IDEA.
+The picture must show the actual thing (the right organ / drug / organism / diagram), not something that only shares a word with it. Judge from the file title.
+If no candidate fits, answer pick = -1.
+"reason": one short sentence in the card's language.
+Return ONLY a JSON array: [{"id": 1, "pick": 0, "reason": "..."}]
+
+${JSON.stringify(list)}`.trim();
+        const { data } = await geminiJson({
+            apiKey: this.apiKey,
+            model: this.GEMINI_MODEL,
+            prompt,
+            schema: {
+                type: "ARRAY",
+                items: {
+                    type: "OBJECT",
+                    properties: { id: { type: "INTEGER" }, pick: { type: "INTEGER" }, reason: { type: "STRING" } },
+                    required: ["id", "pick", "reason"],
+                },
+            },
+        });
+        for (const o of Array.isArray(data) ? data : []) {
+            const r = rows.find((x) => x.id === o?.id);
+            if (!r) continue;
+            const pick = Number(o.pick);
+            if (Number.isInteger(pick) && pick >= 0 && pick < r.cands.length) {
+                r.rec = pick;
+                r.sel = pick;
+                r.why = String(o.reason ?? "");
+            } else {
+                r.rec = -1;
+                r.why = "AI: none of these look right. " + String(o.reason ?? "") + " Try Google Images or your own picture.";
+            }
+        }
+    }
+
+    // ---------- text helpers ----------
+    // every text value of the card, with its key path (e.g. "front", "back.text")
+    private leaves(v: any, prefix: string, out: { path: string; raw: string; value: string }[] = []) {
+        if (typeof v === "string") {
+            const value = this.clean(v);
+            if (value.length > 1 && !/^(https?:|#|rgb)/.test(value)) out.push({ path: prefix, raw: v, value });
+        } else if (Array.isArray(v)) v.forEach((x, i) => this.leaves(x, `${prefix}[${i}]`, out));
+        else if (v && typeof v === "object")
+            for (const [k, x] of Object.entries(v)) this.leaves(x, prefix ? `${prefix}.${k}` : k, out);
+        return out;
+    }
+    private queryFor(r: Row): string {
+        if (this.field) {
+            const f = r.fields.find((x) => x.path === this.field);
+            return f ? this.guessQuery([f.raw], [f.value]) : "";
+        }
+        return this.guessQuery(r.fields.map((f) => f.raw), r.fields.map((f) => f.value));
+    }
+    @HostListener("document:paste", ["$event"])
+    onDocPaste(e: ClipboardEvent) {
+        const t = e.target as HTMLElement | null;
+        if (e.defaultPrevented || t?.tagName === "INPUT" || t?.tagName === "TEXTAREA") return;
+        const r = this.rows.find((x) => x.id === this.activeId);
+        if (r) this.onPaste(e, r);
+    }
+    onFile(e: Event, r: Row) {
+        const f = (e.target as HTMLInputElement).files?.[0];
+        if (f) this.setCustom(r, f);
+    }
+    googleUrl(r: Row) {
+        return "https://www.google.com/search?tbm=isch&q=" + encodeURIComponent(r.query);
+    }
+    onPaste(e: ClipboardEvent, r: Row) {
+        const it = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = it?.getAsFile();
+        if (f) {
+            e.preventDefault();
+            this.setCustom(r, f);
+        }
+    }
+    onDrop(e: DragEvent, r: Row) {
+        e.preventDefault();
+        const f = Array.from(e.dataTransfer?.files || []).find((x) => x.type.startsWith("image/"));
+        if (f) this.setCustom(r, f);
+    }
+    private setCustom(r: Row, f: Blob) {
+        const fr = new FileReader();
+        fr.onload = () => {
+            r.customBlob = f;
+            r.customUrl = String(fr.result);
+            r.status = "ready";
+            r.skip = false;
+            r.msg = "";
+        };
+        fr.readAsDataURL(f);
+    }
+    onField() {
         try {
-            const v = JSON.parse(cleaned);
-            return Array.isArray(v) ? v : [];
+            localStorage.setItem("restore_field", this.field);
         } catch {}
-        // answer was cut off: keep every complete card before the break
-        const end = cleaned.lastIndexOf("}");
-        if (end > 0) {
+        for (const r of this.rows) {
+            r.query = this.queryFor(r);
+            r.terms = []; // you picked a field yourself: search with that text, not the AI's terms
+        }
+        this.pool(this.rows, 4, (r) => this.search(r, false, true));
+    }
+    private clean(s: string) {
+        return s
+            .replace(/\{\{c\d+::(.*?)(::.*?)?\}\}/g, "$1")
+            .replace(/<[^>]*>/g, " ")
+            .replace(/&nbsp;|&[a-z]+;/g, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+    }
+    // Cloze answer if there is one, otherwise the shortest text (usually the term).
+    private guessQuery(raw: string[], texts: string[]) {
+        const m = raw.join(" ").match(/\{\{c\d+::(.*?)(::.*?)?\}\}/);
+        if (m) return this.clean(m[1]);
+        if (!texts.length) return "";
+        return [...texts].sort((a, b) => a.length - b.length)[0].slice(0, 80);
+    }
+
+    // ---------- search ----------
+    private async getJson(url: string): Promise<any> {
+        const r = await fetch(url);
+        if (!r.ok) throw new Error(String(r.status));
+        return r.json();
+    }
+    private fromPages(pages: any): Cand[] {
+        return Object.values(pages || {})
+            .sort((a: any, b: any) => (a.index ?? 0) - (b.index ?? 0))
+            .map((p: any) => {
+                const ii = p.imageinfo?.[0];
+                if (!ii || !/^image\/(jpeg|png|webp|gif|svg\+xml)/.test(ii.mime)) return null;
+                return {
+                    thumb: ii.thumburl || ii.url,
+                    title: String(p.title || "").replace(/^File:/, ""),
+                    src: ii.descriptionurl || "",
+                    lic: ii.extmetadata?.LicenseShortName?.value || "",
+                } as Cand;
+            })
+            .filter((x): x is Cand => !!x);
+    }
+    private readonly IMG = "&prop=imageinfo&iiprop=url|mime|extmetadata&iiurlwidth=600&iiextmetadatafilter=LicenseShortName";
+
+    // Arabic Wikipedia full-text search -> lead photo of each matching article,
+    // plus the English article title (used for a cleaner Commons search).
+    private async wiki(q: string): Promise<{ cands: Cand[]; en: string }> {
+        const term = (q + " " + this.hint).trim();
+        const j = await this.getJson(
+            `https://ar.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=0&gsrlimit=6&gsrsearch=${encodeURIComponent(term)}&prop=pageimages|langlinks&piprop=thumbnail&pithumbsize=600&lllang=en&lllimit=50`,
+        );
+        const pages: any[] = Object.values(j?.query?.pages || {}).sort(
+            (a: any, b: any) => (a.index ?? 0) - (b.index ?? 0),
+        );
+        const cands: Cand[] = [];
+        const enTitles: string[] = [];
+        for (const p of pages) {
+            const l = p.langlinks?.[0];
+            const en = l ? l["*"] || l.title : "";
+            if (en) enTitles.push(en);
+            if (p.thumbnail?.source)
+                cands.push({
+                    thumb: p.thumbnail.source,
+                    title: p.title,
+                    src: "https://ar.wikipedia.org/wiki/" + encodeURIComponent(p.title),
+                    lic: "Wikipedia",
+                });
+        }
+        if (enTitles.length) {
             try {
-                const v = JSON.parse(cleaned.slice(0, end + 1).replace(/,\s*$/, "") + "]");
-                if (Array.isArray(v)) return v;
+                const e = await this.getJson(
+                    `https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&redirects=1&prop=pageimages&piprop=thumbnail&pithumbsize=600&titles=${encodeURIComponent(enTitles.slice(0, 4).join("|"))}`,
+                );
+                for (const p of Object.values(e?.query?.pages || {}) as any[])
+                    if (p.thumbnail?.source && !cands.some((c) => c.thumb === p.thumbnail.source))
+                        cands.push({
+                            thumb: p.thumbnail.source,
+                            title: p.title + " (en)",
+                            src: "https://en.wikipedia.org/wiki/" + encodeURIComponent(p.title),
+                            lic: "Wikipedia",
+                        });
             } catch {}
         }
-        throw new Error("The AI returned an unreadable answer. Try again.");
+        return { cands, en: enTitles[0] || "" };
+    }
+    private async commonsSearch(q: string): Promise<Cand[]> {
+        const j = await this.getJson(
+            `https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=8&gsrsearch=${encodeURIComponent(q)}${this.IMG}`,
+        );
+        return this.fromPages(j?.query?.pages);
+    }
+    private async openverse(q: string): Promise<Cand[]> {
+        const j = await this.getJson(
+            `https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}&page_size=8&mature=false&license_type=all-cc`,
+        );
+        return (j.results || []).map((r: any): Cand => ({
+            thumb: r.thumbnail || r.url,
+            title: r.title || "",
+            src: r.foreign_landing_url || "",
+            lic: String(r.license || "").toUpperCase(),
+        }));
     }
 
-    private async callGemini(base64: string, mime: string, prompt: string) {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.GEMINI_MODEL}:generateContent?key=${this.apiKey}`;
-        for (let attempt = 0; ; attempt++) {
-            const res = await fetch(url, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: base64 } }] }],
-                    generationConfig: { temperature: 0.2, maxOutputTokens: 8192, responseMimeType: "application/json" },
-                }),
-            });
-            const json = await res.json();
-            if (res.ok) {
-                if (json?.candidates?.[0]?.finishReason === "MAX_TOKENS") this.truncated = true;
-                const raw = (json?.candidates?.[0]?.content?.parts ?? []).map((x: any) => x?.text ?? "").join("");
-                return this.parseCards(raw);
+    async search(r: Row, more: boolean, batch = false) {
+        if (!r.query.trim()) {
+            r.status = "none";
+            r.skip = true;
+            return;
+        }
+        r.status = "searching";
+        r.msg = "";
+        let found: Cand[] = [];
+        if (!more) {
+            if (!batch) {
+                r.terms = []; // you typed this search yourself: use exactly your words
+                r.rec = -1;
+                r.why = "";
             }
-            // busy / rate limited: wait and retry twice
-            if ([429, 500, 503].includes(res.status) && attempt < 2) {
-                await new Promise((r) => setTimeout(r, 8000));
-                continue;
+            let fromAi: Cand[] = [];
+            for (const t of r.terms) {
+                // the AI's English terms: English Wikipedia + Commons
+                try {
+                    fromAi = fromAi.concat(await this.enWiki(t));
+                } catch {}
+                try {
+                    fromAi = fromAi.concat(await this.commonsSearch(t));
+                } catch {}
             }
-            throw new Error(json?.error?.message || `Gemini error ${res.status}`);
+            try {
+                const w = await this.wiki(r.query);
+                found = fromAi.concat(w.cands);
+                if (!r.terms.length) r.en = w.en;
+            } catch {
+                found = fromAi;
+            }
+            if (found.length < 4 && r.en) {
+                try {
+                    found = found.concat(await this.commonsSearch(r.en));
+                } catch {}
+            }
+            r.cands = [];
+            r.sel = 0;
+        } else {
+            try {
+                found = await this.openverse(r.en || r.query);
+            } catch {
+                r.msg = "(Openverse limit reached, try later)";
+            }
+        }
+        const seen = new Set(r.cands.map((c) => c.thumb));
+        for (const c of found) if (!seen.has(c.thumb)) (seen.add(c.thumb), r.cands.push(c));
+        r.status = r.cands.length ? "ready" : "none";
+        r.skip = !r.cands.length;
+        if (!batch && !more && this.aiOn() && r.cands.length) {
+            try {
+                await this.aiRecommend([r]);
+            } catch {}
         }
     }
 
-    async extract() {
-        if (!this.file) return;
+    // English Wikipedia full-text search -> lead photo of each matching article
+    private async enWiki(term: string): Promise<Cand[]> {
+        const j = await this.getJson(
+            `https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=0&gsrlimit=4&gsrsearch=${encodeURIComponent(term)}&prop=pageimages&piprop=thumbnail&pithumbsize=600`,
+        );
+        return (Object.values(j?.query?.pages || {}) as any[])
+            .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+            .filter((p) => p.thumbnail?.source)
+            .map((p): Cand => ({
+                thumb: p.thumbnail.source,
+                title: p.title + " (en)",
+                src: "https://en.wikipedia.org/wiki/" + encodeURIComponent(p.title),
+                lic: "Wikipedia",
+            }));
+    }
+
+    private async pool<T>(items: T[], n: number, fn: (x: T) => Promise<void>) {
+        let i = 0;
+        await Promise.all(
+            Array.from({ length: n }, async () => {
+                while (i < items.length) await fn(items[i++]);
+            }),
+        );
+    }
+
+    // ---------- approve: download -> remove background -> resize -> upload ----------
+    async approve() {
+        const todo = this.rows.filter((r) => !r.skip && (r.status === "ready" || r.status === "error"));
         this.busy = true;
-        this.error = "";
-        this.notice = "";
-        this.progress = "";
-        this.truncated = false;
-        this.coverage = null;
-        this.elapsed = 0;
-        this.timer = setInterval(() => this.elapsed++, 1000);
-        const target = Math.floor(Number(this.cardCount)) || 0;
-        let made = 0;
-        try {
-            const base64 = await this.fileToBase64(this.file);
-            const mime = this.file.type;
-            this.source = { base64, mime, fp: this.fp };
-            const addCards = (cards: { question: string; answer: string; suggested_deck?: string }[], max: number) =>
-                this.addDrafts(cards, max);
-
-            if (target > 0) {
-                // big requests are split into batches so the AI never stops early
-                const batches = Math.ceil(target / this.BATCH);
-                let round = 0;
-                let empty = 0;
-                while (made < target && empty < 2 && round < batches + 4) {
-                    round++;
-                    const want = Math.min(this.BATCH, target - made);
-                    this.progress = `Batch ${Math.min(round, batches)} of ${batches} · ${made}/${target} cards`;
-                    const cards = await this.callGemini(base64, mime, this.buildPrompt(want, this.covered().map((c) => c.q), round, target));
-                    const n = addCards(cards, want);
-                    made += n;
-                    empty = n === 0 ? empty + 1 : 0;
-                }
-                if (made < target) {
-                    this.notice = `Made ${made} of ${target} cards. The material doesn't seem to have more facts worth a card.`;
-                }
-            } else {
-                made = addCards(await this.callGemini(base64, mime, this.buildPrompt()), Infinity);
+        this.doneCount = 0;
+        this.todoCount = todo.length;
+        this.bgErrors = [];
+        this.summary = "";
+        for (const r of todo) {
+            await this.process(r);
+            this.doneCount++;
+            if (r.status === "done") {
+                this.savedIds.add(r.id);
+                if (this.total !== null && this.total > 0) this.total--; // keep "left" live without waiting for a reload
+                this.persistProgress();
             }
-            if (this.truncated) {
-                this.notice =
-                    (this.notice ? this.notice + " " : "") +
-                    "Gemini cut its answer off at least once, so part of the file may have been skipped. Use \"Check what the AI missed\" below.";
-            }
-            this.file = null;
-        } catch (e: any) {
-            this.error =
-                (made > 0 ? `Stopped after ${made} cards (they are kept below). ` : "") +
-                "Extraction failed: " +
-                String(e?.message || e);
-        } finally {
-            clearInterval(this.timer);
-            this.progress = "";
-            this.busy = false;
         }
+        const ok = todo.filter((r) => r.status === "done").length;
+        this.summary = `Finished: ${ok} of ${todo.length} saved. ${todo.length - ok} failed (red cards - read the message on each).`;
+        this.busy = false;
+        this.rows = this.rows.filter((r) => r.status !== "done"); // drop cards you're done with
+        if (!this.rows.length) await this.load(false); // page is clear, pull the next batch automatically
     }
 
-    async approveOne(c: DraftCard) {
-        if (!this.deckId) return;
-        c.status = "saving";
-        c.msg = "";
+    private async process(r: Row) {
+        r.status = "working";
+        r.msg = "";
         try {
-            const body = {
-                type: "BASIC",
-                data: {
-                    front: { text: c.question, size: 14, align: "center" },
-                    back: { text: c.answer, size: 14, align: "center" },
-                },
-            };
-            const res = await fetch(`${ENV.BASE_URL}/cards/${this.deckId}`, {
+            let blob: Blob;
+            if (r.customBlob) blob = r.customBlob;
+            else {
+                const res = await fetch(r.cands[r.sel].thumb);
+                if (!res.ok) throw new Error("download " + res.status);
+                blob = await res.blob();
+            }
+            let note = "original kept";
+            if (r.bg) {
+                try {
+                    blob = await this.removeBackground(blob);
+                    note = "background removed";
+                } catch {
+                    r.status = "error";
+                    r.msg = 'Background removal failed - nothing saved. Untick "Remove background (this card)" to save it as is.';
+                    return;
+                }
+            }
+            blob = await this.toPng(blob, 800);
+            const fd = new FormData();
+            fd.append("side", r.side);
+            fd.append("file", blob, `card_${r.id}.png`);
+            const up = await fetch(`${ENV.BASE_URL}/image-restore/${r.id}`, {
                 method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    Authorization: `${this.auth.getToken()}`,
-                },
-                body: JSON.stringify(body),
+                headers: { Authorization: `${this.auth.getToken()}` },
+                body: fd,
             });
-            if (!res.ok) throw new Error(`save failed (${res.status})`);
-            c.status = "saved";
-            if (this.fp) {
-                this.mem.saved.push({ q: this.plain(c.question), a: this.plain(c.answer) });
-                this.persistMem();
-            }
+            if (!up.ok) throw new Error("upload " + up.status);
+            // show exactly what was saved (checkerboard = transparent)
+            r.customBlob = blob;
+            r.customUrl = await new Promise<string>((res) => {
+                const fr = new FileReader();
+                fr.onload = () => res(String(fr.result));
+                fr.readAsDataURL(blob);
+            });
+            r.status = "done";
+            r.msg = `(${note})`;
         } catch (e: any) {
-            c.status = "error";
-            c.msg = String(e?.message || e);
+            r.status = "error";
+            r.msg = String(e?.message || e);
         }
     }
 
-    async approveAll() {
-        this.saving = true;
-        for (const c of this.drafts) {
-            if (c.status === "pending" || c.status === "error") await this.approveOne(c);
+    private async removeBackground(b: Blob): Promise<Blob> {
+        const load = new Function("u", "return import(u)") as (u: string) => Promise<any>;
+        for (let i = this.bgIdx; i < BG_URLS.length; i++) {
+            let mod: any;
+            try {
+                mod = this.bgMods[i] ??= await load(BG_URLS[i]);
+            } catch (e: any) {
+                this.note(`Couldn't load the cutout tool itself (source ${i + 1}/${BG_URLS.length}): ${String(e?.message || e).slice(0, 100)}`);
+                continue; // try the next JS source
+            }
+            const fn = mod.removeBackground || mod.default;
+            for (let j = 0; j < BG_PUBLIC_PATHS.length; j++) {
+                try {
+                    const cfg = BG_PUBLIC_PATHS[j] ? { publicPath: BG_PUBLIC_PATHS[j], model: "small" } : { model: "small" };
+                    const out = await fn(b, cfg);
+                    this.bgIdx = i;
+                    return out;
+                } catch (e: any) {
+                    this.note(`Cutout tool loaded, but its ~40MB model failed to download (attempt ${j + 1}/${BG_PUBLIC_PATHS.length}): ${String(e?.message || e).slice(0, 100)}`);
+                }
+            }
         }
-        this.drafts = this.drafts.filter((d) => d.status !== "saved");
-        this.saving = false;
+        throw new Error("Could not run background removal on this network/browser. Untick the box for this card and save the plain picture instead.");
+    }
+    private note(msg: string) {
+        if (!this.bgErrors.includes(msg)) this.bgErrors.push(msg);
+    }
+
+    private async toPng(b: Blob, max: number): Promise<Blob> {
+        const bmp = await createImageBitmap(b);
+        const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+        const c = document.createElement("canvas");
+        c.width = Math.round(bmp.width * k);
+        c.height = Math.round(bmp.height * k);
+        c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
+        return new Promise<Blob>((res, rej) =>
+            c.toBlob((x) => (x ? res(x) : rej(new Error("png"))), "image/png"),
+        );
     }
 }
