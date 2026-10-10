@@ -58,50 +58,58 @@ const BG_PUBLIC_PATHS = [
     standalone: true,
     imports: [CommonModule, FormsModule],
     template: `
-        <div class="bar">
-            <label>Deck
-                <select [(ngModel)]="deckId" style="min-width:220px" dir="rtl">
-                    <option [ngValue]="null">All decks</option>
-                    @for (d of deckOptions; track d.id) {
-                        <option [ngValue]="d.id">{{ d.label }}</option>
-                    }
-                </select>
-            </label>
-            <label>Extra search words
-                <input [(ngModel)]="hint" dir="rtl" placeholder="وراثة" style="width:110px" />
-            </label>
-            <label>Cards
-                <select [(ngModel)]="mode">
-                    <option value="broken">Lost old picture</option>
-                    <option value="missing">No picture at all</option>
-                </select>
-            </label>
-            @if (mode === "missing") {
-                <label>Picture side
-                    <select [(ngModel)]="defaultSide">
-                        <option value="back">back</option>
-                        <option value="front">front</option>
+        <div class="panel">
+            <div class="panel-title">1 · Which cards?</div>
+            <div class="bar">
+                <label>Deck
+                    <select [(ngModel)]="deckId" style="min-width:220px" dir="rtl">
+                        <option [ngValue]="null">All decks</option>
+                        @for (d of deckOptions; track d.id) {
+                            <option [ngValue]="d.id">{{ d.label }}</option>
+                        }
                     </select>
                 </label>
-            }
-            <label>Per page
-                <input type="number" [(ngModel)]="limit" min="1" max="100" style="width:60px" />
-            </label>
-            <label class="chk"><input type="checkbox" [(ngModel)]="removeBg" (ngModelChange)="setAllBg()" /> Remove background (all cards)</label>
-            <label>Gemini API key
-                <input [(ngModel)]="apiKey" (ngModelChange)="saveAi()" type="password" style="width:170px" />
-            </label>
-            <label class="chk"><input type="checkbox" [(ngModel)]="useAi" (ngModelChange)="saveAi()" /> AI reads each card, searches the web in English and recommends a picture</label>
-            <button (click)="load(false)" [disabled]="busy">Load cards</button>
-            @if (busy) { <span class="spin"></span><span class="small">Working…</span> }
+                <label>Cards
+                    <select [(ngModel)]="mode">
+                        <option value="broken">Lost old picture</option>
+                        <option value="missing">No picture at all</option>
+                    </select>
+                </label>
+                @if (mode === "missing") {
+                    <label>Picture side
+                        <select [(ngModel)]="defaultSide">
+                            <option value="back">back</option>
+                            <option value="front">front</option>
+                        </select>
+                    </label>
+                }
+                <label>Per page
+                    <input type="number" [(ngModel)]="limit" min="1" max="100" style="width:64px" />
+                </label>
+                <button class="primary" (click)="load(false)" [disabled]="busy">Load cards</button>
+                @if (busy) { <span class="spin"></span><span class="small">Working…</span> }
+            </div>
+        </div>
+
+        <div class="panel">
+            <div class="panel-title">2 · Picture search</div>
+            <div class="bar">
+                <label>Extra search words
+                    <input [(ngModel)]="hint" dir="rtl" placeholder="وراثة" style="width:120px" />
+                </label>
+                <label>Gemini API key
+                    <input [(ngModel)]="apiKey" (ngModelChange)="saveAi()" type="password" style="width:170px" />
+                </label>
+                <label class="chk"><input type="checkbox" [(ngModel)]="useAi" (ngModelChange)="saveAi()" /> AI reads each card, searches in English and recommends a picture</label>
+                <label class="chk"><input type="checkbox" [(ngModel)]="removeBg" (ngModelChange)="setAllBg()" /> Remove background (all cards)</label>
+            </div>
         </div>
 
         @if (aiMsg) { <p class="warn">{{ aiMsg }}</p> }
         @if (total !== null) {
             <p class="info">
                 {{ total }} cards still need a picture. Showing {{ rows.length }}.
-                Green border = will be saved. Click another thumbnail to change,
-                or "Skip" to leave the card alone.
+                Click a small picture to choose it (it locks 🔒). Green border = locked, grey = skipped.
             </p>
             <div class="prog">
                 <progress [value]="savedIds.size" [max]="savedIds.size + total"></progress>
@@ -143,13 +151,16 @@ const BG_PUBLIC_PATHS = [
         <div class="grid">
             @for (r of rows; track r.id) {
                 <div class="card" (mouseenter)="activeId = r.id" (click)="activeId = r.id" [class.skip]="r.skip" [class.locked]="r.locked" [class.done]="r.status === 'done'" [class.err]="r.status === 'error'">
+                    <div class="head">
+                        <span class="small">#{{ r.id }} · {{ r.deck }} · {{ r.side }}</span>
+                        <span class="chip" [class.ok]="r.status === 'done'" [class.bad]="r.status === 'error'">{{ r.status === "done" ? "✓ Saved" : r.status }}</span>
+                    </div>
                     <div class="flds" dir="auto">
                         @for (f of r.fields; track f.path) {
                             <div [class.used]="f.path === field"><b>{{ f.path }}:</b> {{ f.value }}</div>
                         }
                     </div>
-                    @if (r.idea) { <div class="idea" dir="auto">💡 Main idea: {{ r.idea }}</div> }
-                    <div class="small">#{{ r.id }} - {{ r.deck }} - {{ r.side }}</div>
+                    @if (r.idea) { <div class="idea" dir="auto">💡 {{ r.idea }}</div> }
                     <div class="main" tabindex="0" (paste)="onPaste($event, r)" (dragover)="$event.preventDefault()" (drop)="onDrop($event, r)">
                         @if (r.status === "working") {
                             <span class="spin"></span>
@@ -161,35 +172,40 @@ const BG_PUBLIC_PATHS = [
                             <span class="small">{{ r.status === "searching" ? "Searching..." : "No picture found" }}</span>
                         }
                     </div>
-                    <div class="small">Own picture: point at this card and press Ctrl+V, or choose a saved file:</div>
-                    <input type="file" accept="image/*" class="small" (change)="onFile($event, r)" />
-                    @if (r.customUrl) {
-                        <div class="small">Your own picture</div>
-                    } @else if (r.cands.length) {
-                        <div class="small" dir="auto">
-                            @if (r.locked) { <b>🔒</b> }
+                    <div class="cap" dir="auto">
+                        @if (r.locked) { <span title="Locked">🔒</span> }
+                        @if (r.customUrl) {
+                            <span class="t">Your own picture</span>
+                        } @else if (r.cands.length) {
                             @if (r.sel === r.rec) { <b class="star">★ AI pick</b> }
-                            Matched: {{ r.cands[r.sel].title }}
-                        </div>
-                    }
-                    @if (r.why) { <div class="small why" dir="auto">{{ r.why }}</div> }
-                    <div class="thumbs">
-                        @for (c of r.cands; track c.thumb; let i = $index) {
-                            <img [src]="c.thumb" [class.on]="i === r.sel" [class.rec]="i === r.rec" [title]="(i === r.rec ? '★ AI pick: ' : '') + c.title" (click)="r.sel = i; r.locked = true; r.skip = false; r.customUrl = ''; r.customBlob = null; r.status = 'ready'" />
+                            <span class="t" [title]="r.cands[r.sel].title">{{ r.cands[r.sel].title }}</span>
                         }
                     </div>
+                    @if (r.why) { <div class="small why" dir="auto">{{ r.why }}</div> }
+                    @if (r.cands.length) {
+                        <div class="thumbs">
+                            @for (c of r.cands; track c.thumb; let i = $index) {
+                                <img [src]="c.thumb" [class.on]="i === r.sel" [class.rec]="i === r.rec" [title]="(i === r.rec ? '★ AI pick: ' : '') + c.title" (click)="r.sel = i; r.locked = true; r.skip = false; r.customUrl = ''; r.customBlob = null; r.status = 'ready'" />
+                            }
+                        </div>
+                    }
                     <div class="row">
-                        <input [(ngModel)]="r.query" dir="auto" (keyup.enter)="search(r, false)" />
+                        <input [(ngModel)]="r.query" dir="auto" placeholder="Search words" (keyup.enter)="search(r, false)" />
                         <button (click)="search(r, false)" [disabled]="busy">Search</button>
                     </div>
-                    <div class="row">
-                        <button (click)="search(r, true)" [disabled]="busy">More (Openverse)</button>
-                        <a [href]="googleUrl(r)" target="_blank" rel="noopener">Google Images</a>
+                    <div class="btns">
+                        <button (click)="search(r, true)" [disabled]="busy">More pictures</button>
+                        <a class="btn" [href]="googleUrl(r)" target="_blank" rel="noopener">Google Images ↗</a>
                         <button (click)="r.skip = !r.skip">{{ r.skip ? "Include" : "Skip" }}</button>
-                        <button (click)="r.locked = !r.locked" [disabled]="busy" title="A locked picture is never changed by the AI, by a new search or by changing the field">{{ r.locked ? "🔒 Locked - unlock" : "Lock" }}</button>
+                        <button [class.on]="r.locked" (click)="r.locked = !r.locked" [disabled]="busy" title="A locked picture is never changed by the AI, a new search or the field dropdown">{{ r.locked ? "🔓 Unlock" : "🔒 Lock" }}</button>
                     </div>
-                    <label class="small"><input type="checkbox" [(ngModel)]="r.bg" /> Remove background (this card)</label>
-                    <div class="small" [class.ok]="r.status === 'done'">{{ r.status === "done" ? "✓ Saved" : r.status }} {{ r.msg }}</div>
+                    <details class="own">
+                        <summary>Use my own picture</summary>
+                        <div class="small">Point at this card and press Ctrl+V, drop an image on the picture, or choose a file:</div>
+                        <input type="file" accept="image/*" class="small" (change)="onFile($event, r)" />
+                    </details>
+                    <label class="small bgchk"><input type="checkbox" [(ngModel)]="r.bg" /> Remove background</label>
+                    @if (r.msg) { <div class="small">{{ r.msg }}</div> }
                 </div>
             }
         </div>
@@ -213,34 +229,49 @@ const BG_PUBLIC_PATHS = [
     `,
     styles: [
         `
-            .bar { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 8px; }
-            .bar label { display: flex; flex-direction: column; font-size: 12px; gap: 2px; }
-            .bar .chk { flex-direction: row; align-items: center; gap: 4px; }
+            .panel { border: 1px solid #e2e6ea; border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; background: #fafbfc; }
+            .panel-title { font-size: 12px; font-weight: 700; color: #475467; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 8px; }
+            .bar { display: flex; gap: 10px 16px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 4px; }
+            .bar label { display: flex; flex-direction: column; font-size: 12px; gap: 3px; color: #344054; }
+            .bar .chk { flex-direction: row; align-items: center; gap: 6px; align-self: center; }
+            .bar input, .bar select { padding: 5px 6px; }
             .info { font-size: 13px; } .warn { color: #b26a00; font-size: 13px; }
-            .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
-            .card { border: 3px solid #43a047; border-radius: 8px; padding: 6px; display: flex; flex-direction: column; gap: 4px; background: #fff; }
-            .card.skip { border-color: #bbb; opacity: 0.6; }
+            .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; margin-top: 8px; }
+            .card { border: 2px solid #e2e6ea; border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 8px; background: #fff; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.06); min-width: 0; }
+            .card.locked { border-color: #43a047; }
+            .card.skip { border-color: #cfd4da; opacity: 0.6; }
             .card.done { border-color: #1565c0; } .card.err { border-color: #c62828; }
+            .head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+            .chip { font-size: 11px; padding: 1px 8px; border-radius: 999px; background: #eef1f4; color: #475467; white-space: nowrap; }
+            .chip.ok { background: #e6f4ea; color: #1e7a34; } .chip.bad { background: #fdeaea; color: #b42318; }
             .ok { color: #2e7d32; font-weight: 700; }
             .prog { display: flex; flex-direction: column; gap: 4px; max-width: 700px; margin: 6px 0 10px; }
             .prog progress { width: 100%; height: 10px; }
-            .flds { font-size: 13px; min-height: 22px; max-height: 96px; overflow: auto; }
+            .flds { font-size: 13px; background: #f7f8fa; border-radius: 8px; padding: 6px 8px; max-height: 84px; overflow: auto; }
             .flds .used { background: #e8f5e9; font-weight: 600; }
             .small { font-size: 11px; color: #666; }
-            .main { height: 150px; display: flex; align-items: center; justify-content: center;
+            .idea { font-size: 12px; background: #fff8e1; border-radius: 6px; padding: 4px 8px; }
+            .main { height: 180px; display: flex; align-items: center; justify-content: center; border-radius: 8px; overflow: hidden;
                 background: repeating-conic-gradient(#eee 0% 25%, #fff 0% 50%) 50% / 16px 16px; }
-            .main img { max-width: 100%; max-height: 150px; }
-            .thumbs { display: flex; gap: 3px; flex-wrap: wrap; }
-            .thumbs img { width: 38px; height: 38px; object-fit: cover; cursor: pointer; border: 2px solid transparent; }
-            .thumbs img.on { border-color: #43a047; }
-            .card.locked { border-color: #43a047; box-shadow: 0 0 0 1px #43a047; }
-            .thumbs img.rec { outline: 2px solid #f9a825; }
-            .idea { font-size: 12px; background: #fff8e1; border-radius: 4px; padding: 3px 6px; }
-            .why { font-style: italic; }
-            .star { color: #b26a00; }
+            .main img { max-width: 100%; max-height: 180px; }
             .main:focus { outline: 2px solid #1565c0; }
-            .row { display: flex; gap: 4px; align-items: center; } .row input { flex: 1; min-width: 0; }
-            .actions { display: flex; gap: 12px; align-items: center; padding: 8px 0; }
+            .cap { display: flex; gap: 6px; align-items: center; font-size: 12px; min-width: 0; }
+            .cap .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+            .star { color: #b26a00; white-space: nowrap; }
+            .why { font-style: italic; }
+            .thumbs { display: flex; gap: 4px; flex-wrap: wrap; }
+            .thumbs img { width: 44px; height: 44px; object-fit: cover; cursor: pointer; border: 2px solid transparent; border-radius: 6px; }
+            .thumbs img.on { border-color: #43a047; }
+            .thumbs img.rec { outline: 2px solid #f9a825; }
+            .row { display: flex; gap: 6px; align-items: center; } .row input { flex: 1; min-width: 0; padding: 5px 6px; }
+            .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+            .btns button, .btns .btn { padding: 6px 4px; font-size: 12px; text-align: center; white-space: nowrap; border: 1px solid #c9ced6; border-radius: 6px;
+                background: #fff; color: #1d2939; text-decoration: none; cursor: pointer; }
+            .btns button.on { background: #e6f4ea; border-color: #43a047; }
+            .btns button:disabled { opacity: 0.5; cursor: default; }
+            .own summary { cursor: pointer; font-size: 12px; color: #475467; margin-bottom: 4px; }
+            .bgchk { display: flex; gap: 6px; align-items: center; }
+            .actions { display: flex; gap: 12px; align-items: center; padding: 10px 0; position: sticky; bottom: 0; background: #fff; border-top: 1px solid #ddd; z-index: 5; margin-top: 12px; }
             .actions.top { position: sticky; top: 0; background: #fff; z-index: 5; border-bottom: 1px solid #ddd; }
             .spin { display: inline-block; width: 14px; height: 14px; border: 2px solid #ccc; border-top-color: #1565c0;
                 border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: middle; }
@@ -248,7 +279,7 @@ const BG_PUBLIC_PATHS = [
             @keyframes spin { to { transform: rotate(360deg); } }
             .progress { position: sticky; top: 40px; z-index: 4; background: #e3f2fd; border: 1px solid #90caf9;
                 border-radius: 6px; padding: 6px 10px; font-size: 13px; display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
-            button { cursor: pointer; padding: 6px 10px; } .primary { background: #43a047; color: #fff; border: 0; border-radius: 4px; }
+            button { cursor: pointer; padding: 6px 10px; } .primary { background: #43a047; color: #fff; border: 0; border-radius: 6px; padding: 7px 14px; }
         `,
     ],
 })
