@@ -103,6 +103,15 @@
         {{ field.title | translate }}
         <span *ngIf="getSelectionText()"> ({{ getSelectionText() }}) </span>
     </button>
+    <button
+        mat-icon-button
+        type="button"
+        aria-label="Clear"
+        *ngIf="$any(field).clearable && control.value"
+        (click)="control.setValue(null)"
+    >
+        <mat-icon>close</mat-icon>
+    </button>
     <!-- <span>{{ getSelectionText() }}</span> -->
 </div>
 
