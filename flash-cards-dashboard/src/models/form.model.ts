@@ -80,6 +80,7 @@ export type AsyncSelectField = BaseField & {
     keyExtractor: (row: any) => any;
     textExtractor?: (row: any) => any;
     transoform: (data: any) => any;
+    clearable?: boolean; // shows an X that empties the selection
 };
 
 export type Field =
