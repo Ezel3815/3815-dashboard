@@ -45,6 +45,13 @@ export class DecksService {
         return all;
     }
 
+    // the whole deck tree (admins get every deck, including hidden ones)
+    hierarchy(): Promise<any[]> {
+        return firstValueFrom(
+            this._httpClient.get<any[]>(`${ENV.BASE_URL}/decks/hierarchy`),
+        );
+    }
+
     // id -> type (CARDS_DECK | PACKAGE_DECK) for every deck, from the hierarchy
     async deckTypes(): Promise<Map<number, string>> {
         const roots = await firstValueFrom(
