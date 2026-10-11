@@ -10,6 +10,7 @@
                     mat-flat-button
                     color="primary"
                     class="create-button"
+                    [class.danger-button]="btnItem.danger"
                     (click)="btnItem.action()"
                 >
                     {{ btnItem.title ?? "" | translate }}
