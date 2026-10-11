@@ -3,7 +3,7 @@ import { Injectable } from "@angular/core";
 import { TableColumn } from "../../models/table-request.model";
 import { MatDialog } from "@angular/material/dialog";
 import { ENV } from "../../environments/environment";
-import { Observable, firstValueFrom, map } from "rxjs";
+import { Observable, firstValueFrom, from, map } from "rxjs";
 import { ObjectToHttpParams } from "../../utils/http.utils";
 
 @Injectable({ providedIn: "root" })
@@ -14,6 +14,8 @@ export class DecksService {
 
     read(page: number, filterObject?: any): Observable<any> {
         const title = String(filterObject?.title ?? "").trim();
+        const insideId = Number(filterObject?.parent_id) || 0;
+        if (insideId) return from(this.readInside(insideId, title, page));
         return this._httpClient
             .get<any>(`${this.URL}`, {
                 params: ObjectToHttpParams({
@@ -32,6 +34,37 @@ export class DecksService {
                     data: (res?.data ?? []).filter((d: any) => d.by_admin !== false),
                 })),
             );
+    }
+
+    private _allCache?: { at: number; rows: any[] };
+
+    // Everything INSIDE a deck, at every level (its sub-decks, their sub-decks...).
+    private async readInside(deckId: number, title: string, page: number) {
+        if (!this._allCache || Date.now() - this._allCache.at > 15000) {
+            this._allCache = { at: Date.now(), rows: await this.readAll() };
+        }
+        const roots = await this.hierarchy();
+        const find = (nodes: any[]): any => {
+            for (const n of nodes ?? []) {
+                if (n.id === deckId) return n;
+                const hit = find(n.children);
+                if (hit) return hit;
+            }
+        };
+        const ids = new Set<number>();
+        const collect = (n: any) => {
+            for (const c of n?.children ?? []) {
+                ids.add(c.id);
+                collect(c);
+            }
+        };
+        collect(find(roots));
+        let rows = this._allCache.rows.filter((d) => ids.has(d.id));
+        if (title) {
+            const q = title.toLowerCase();
+            rows = rows.filter((d) => String(d.title ?? "").toLowerCase().includes(q));
+        }
+        return { count: rows.length, data: rows.slice(page * 15, page * 15 + 15) };
     }
 
     // every admin deck, across all pages
