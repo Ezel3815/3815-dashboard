@@ -67,6 +67,14 @@ export class DecksService {
         return { count: rows.length, data: rows.slice(page * 15, page * 15 + 15) };
     }
 
+    // Copies a deck with its sub-decks, cards and media into another Decks Package
+    // (parentId null = top level). Done on the server.
+    copy(id: number, parentId: number | null): Observable<any> {
+        return this._httpClient.post<any>(`${this.URL}/${id}/copy`, {
+            parent_id: parentId,
+        });
+    }
+
     // every admin deck, across all pages
     async readAll(): Promise<any[]> {
         const all: any[] = [];
