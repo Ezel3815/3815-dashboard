@@ -3,4 +3,5 @@ export type ControlButtonConfig = {
     action: (data?: any) => void;
     disabled?: (data: any) => boolean;
     title?: string;
+    danger?: boolean;
 };
