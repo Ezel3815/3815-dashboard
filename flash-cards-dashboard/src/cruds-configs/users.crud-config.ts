@@ -56,6 +56,15 @@ export class UsersCrudConfig implements BaseCrudConfig {
 
     filters: Form = {};
 
+    extraButtons: ControlButtonConfig[] = [
+        {
+            title: "Delete all users",
+            icon: "delete_forever",
+            danger: true,
+            action: () => this.onDeleteAll(),
+        },
+    ];
+
     tableControls: ControlButtonConfig[] = [
         { icon: "edit_square", action: (row: any) => this.onUpdate(row) },
         { icon: "delete", action: (row: any) => this.onDelete(row) },
@@ -162,6 +171,40 @@ export class UsersCrudConfig implements BaseCrudConfig {
                     .subscribe((response: any) => {
                         window.location.reload();
                     });
+        });
+    }
+
+    // Deletes every non-admin user and all their data. Admin accounts are kept.
+    // The person must type the phrase exactly before the Confirm button unlocks.
+    onDeleteAll() {
+        const phrase = "DELETE ALL USERS";
+        const dialogRef = this.dialog.open(DialogConfirmationComponent, {
+            data: {
+                title: "Delete ALL users",
+                description:
+                    "This permanently deletes every non-admin user and all of " +
+                    "their data: study progress, friends, achievements and " +
+                    "mosaic paintings. Admin accounts are kept. This cannot be " +
+                    `undone. To continue, type ${phrase} below.`,
+                verifyText: phrase,
+            },
+        });
+
+        dialogRef.afterClosed().subscribe((confirmation: boolean) => {
+            if (!confirmation) return;
+            this.usersService.deleteAll(phrase).subscribe({
+                next: (res) => {
+                    alert(`Deleted ${res.deleted} user(s).`);
+                    window.location.reload();
+                },
+                error: (e) => {
+                    const m = e?.error?.message ?? e?.message ?? "Unknown error";
+                    alert(
+                        "Could not delete the users: " +
+                            (Array.isArray(m) ? m.join(", ") : m),
+                    );
+                },
+            });
         });
     }
 
