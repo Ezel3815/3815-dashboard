@@ -114,6 +114,11 @@ export class DecksCrudConfig implements BaseCrudConfig {
             action: (rows) => this.bulkSetVisible(rows, false),
         },
         {
+            title: "Copy into…",
+            icon: "content_copy",
+            action: (rows) => this.bulkCopy(rows),
+        },
+        {
             title: "Move into…",
             icon: "drive_file_move",
             action: (rows) => this.bulkMove(rows),
@@ -485,6 +490,80 @@ export class DecksCrudConfig implements BaseCrudConfig {
             firstValueFrom(
                 this.decksService.update(row.id, { parent_id: targetId }),
             ),
+        );
+    }
+
+    // Copies decks (with their sub-decks, cards and images) into a Decks Package.
+    // The originals stay where they are; students' progress is not copied.
+    async bulkCopy(rows: any[]) {
+        let tree: any[];
+        try {
+            tree = await this.decksService.hierarchy();
+        } catch {
+            this.snackBar.open("Could not load the decks. Try again.", "Close", {
+                duration: 5000,
+                panelClass: ["error-snack-bar"],
+            });
+            return;
+        }
+
+        // A deck can't be copied into itself or into one of its own sub-decks.
+        const selected = new Set<number>(rows.map((r) => r.id));
+        const blocked = new Set<number>();
+        const mark = (n: any, inside: boolean) => {
+            const nowInside = inside || selected.has(n.id);
+            if (nowInside) blocked.add(n.id);
+            for (const c of n.children ?? []) mark(c, nowInside);
+        };
+        tree.forEach((n) => mark(n, false));
+
+        const options: { title: string; value: number }[] = [];
+        const walk = (nodes: any[], path: string[]) => {
+            for (const n of nodes ?? []) {
+                const here = [...path, n.title];
+                if (n.type === "PACKAGE_DECK" && !blocked.has(n.id))
+                    options.push({ title: here.join(" › "), value: n.id });
+                walk(n.children, here);
+            }
+        };
+        walk(tree, []);
+
+        if (!options.length) {
+            this.snackBar.open(
+                "There is no Decks Package to copy them into. Set a deck's Type to Decks Package first.",
+                "Close",
+                { duration: 9000, panelClass: ["error-snack-bar"] },
+            );
+            return;
+        }
+
+        const form: Form = {
+            parent_id: {
+                title: "Copy into",
+                type: FieldType.SELECT,
+                options,
+                validators: [Validators.required],
+            },
+        };
+        const picked = await firstValueFrom(
+            this.dialog
+                .open(DialogFormComponent, {
+                    data: {
+                        title: `Copy ${rows.length} deck${rows.length == 1 ? "" : "s"}`,
+                        description:
+                            "Each deck is copied with everything inside it (sub-decks, cards, images and PDFs). " +
+                            "The originals stay. Students' progress and codes are not copied. " +
+                            "Big decks take a while: wait for the progress window to finish.",
+                        form,
+                    },
+                })
+                .afterClosed(),
+        );
+        const targetId = picked?.parent_id;
+        if (!targetId) return;
+
+        await this.runBulkWork(rows, "Copying decks", (row) =>
+            firstValueFrom(this.decksService.copy(row.id, targetId)),
         );
     }
 
