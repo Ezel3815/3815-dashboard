@@ -39,6 +39,13 @@
         border-color: #fca5a5;
     }
 }
+// Material 17 colours buttons through CSS variables, so a plain
+// background-color would be ignored.
+.crud-buttons .danger-button {
+    --mdc-filled-button-container-color: #b91c1c;
+    --mdc-filled-button-label-text-color: #fff;
+    --mat-mdc-button-persistent-ripple-color: #fff;
+}
 .crud-buttons {
     display: flex;
     gap: 2em;
