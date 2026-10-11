@@ -101,6 +101,11 @@ export class DecksCrudConfig implements BaseCrudConfig {
             action: (rows) => this.bulkSetPrivate(rows, true),
         },
         {
+            title: "Move into…",
+            icon: "drive_file_move",
+            action: (rows) => this.bulkMove(rows),
+        },
+        {
             title: "Delete",
             icon: "delete",
             danger: true,
@@ -349,6 +354,91 @@ export class DecksCrudConfig implements BaseCrudConfig {
         if (!ok) return;
         await this.runBulkWork(rows, makePrivate ? "Making decks private" : "Making decks public", (row) =>
             firstValueFrom(this.decksService.update(row.id, { public: makePrivate })),
+        );
+    }
+
+    // Moves EXISTING decks under a Decks Package (for example a year).
+    // Nothing is created: each deck keeps its cards and only its parent changes.
+    async bulkMove(rows: any[]) {
+        let tree: any[];
+        try {
+            tree = await this.decksService.hierarchy();
+        } catch {
+            this.snackBar.open("Could not load the decks. Try again.", "Close", {
+                duration: 5000,
+                panelClass: ["error-snack-bar"],
+            });
+            return;
+        }
+
+        // A deck can't go inside itself or inside one of its own sub-decks.
+        const selected = new Set<number>(rows.map((r) => r.id));
+        const blocked = new Set<number>();
+        const mark = (n: any, inside: boolean) => {
+            const nowInside = inside || selected.has(n.id);
+            if (nowInside) blocked.add(n.id);
+            for (const c of n.children ?? []) mark(c, nowInside);
+        };
+        tree.forEach((n) => mark(n, false));
+
+        // Every Decks Package, shown with its full path, e.g. "Year 1 › Anatomy".
+        const options: { title: string; value: number }[] = [];
+        const walk = (nodes: any[], path: string[]) => {
+            for (const n of nodes ?? []) {
+                const here = [...path, n.title];
+                if (n.type === "PACKAGE_DECK" && !blocked.has(n.id))
+                    options.push({ title: here.join(" › "), value: n.id });
+                walk(n.children, here);
+            }
+        };
+        walk(tree, []);
+
+        if (!options.length) {
+            this.snackBar.open(
+                "There is no Decks Package to move them into. Create the year first and set its Type to Decks Package.",
+                "Close",
+                { duration: 9000, panelClass: ["error-snack-bar"] },
+            );
+            return;
+        }
+
+        const form: Form = {
+            parent_id: {
+                title: "Move into",
+                type: FieldType.SELECT,
+                options,
+                validators: [Validators.required],
+            },
+        };
+        const picked = await firstValueFrom(
+            this.dialog
+                .open(DialogFormComponent, {
+                    data: {
+                        title: `Move ${rows.length} deck${rows.length == 1 ? "" : "s"}`,
+                        description:
+                            "They are moved, not copied: no new deck is created. " +
+                            "Only Decks Packages are listed.",
+                        form,
+                    },
+                })
+                .afterClosed(),
+        );
+        const targetId = picked?.parent_id;
+        if (!targetId) return;
+
+        const todo = rows.filter(
+            (r) => (r.parent_id ?? r.parent?.id) !== targetId,
+        );
+        if (!todo.length) {
+            this.snackBar.open("Those decks are already inside it.", "Close", {
+                duration: 5000,
+            });
+            return;
+        }
+        await this.runBulkWork(todo, "Moving decks", (row) =>
+            firstValueFrom(
+                this.decksService.update(row.id, { parent_id: targetId }),
+            ),
         );
     }
 
