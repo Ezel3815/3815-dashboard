@@ -35,4 +35,12 @@ export class UsersService {
     delete(id: number): Observable<any> {
         return this._httpClient.delete(`${ENV.BASE_URL}/users/${id}`);
     }
+
+    // Deletes every non-admin user. The backend re-checks the phrase.
+    deleteAll(confirm: string): Observable<{ deleted: number }> {
+        return this._httpClient.post<{ deleted: number }>(
+            `${ENV.BASE_URL}/users/delete-all`,
+            { confirm },
+        );
+    }
 }
