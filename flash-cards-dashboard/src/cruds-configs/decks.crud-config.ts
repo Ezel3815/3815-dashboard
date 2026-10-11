@@ -2,7 +2,7 @@ import { Validators } from "@angular/forms";
 import { MatDialog } from "@angular/material/dialog";
 import { MatSnackBar } from "@angular/material/snack-bar";
 import { BaseCrudConfig, BulkAction } from "./base-crud-config.model";
-import { firstValueFrom } from "rxjs";
+import { firstValueFrom, tap } from "rxjs";
 import { SchoolClassesService } from "../services/http-services/school-classes.service";
 import { FieldType, Form } from "../models/form.model";
 import { ControlButtonConfig } from "../models/control-button-config.model";
@@ -71,9 +71,12 @@ export class DecksCrudConfig implements BaseCrudConfig {
         },
     ];
 
-    filters: Form = {
+    // used by the deck pickers (no "inside deck" filter inside a picker)
+    pickerFilters: Form = {
         title: { title: "Search by name", type: FieldType.STRING },
     };
+
+    private titleById = new Map<number, string>();
 
     tableControls: ControlButtonConfig[] = [
         { icon: "edit_square", action: (row: any) => this.onUpdate(row) },
@@ -82,8 +85,8 @@ export class DecksCrudConfig implements BaseCrudConfig {
 
     // Header buttons: apply to EVERY admin deck, not just the ticked ones
     extraButtons: ControlButtonConfig[] = [
-        { title: "All public", icon: "lock_open", action: () => this.setAll(false) },
-        { title: "All private", icon: "lock", action: () => this.setAll(true) },
+        { title: "Unlock all", icon: "lock_open", action: () => this.setAll(false) },
+        { title: "Lock all", icon: "lock", action: () => this.setAll(true) },
     ];
 
     // In the backend, public = true means the deck is LOCKED (private): regular
@@ -91,14 +94,24 @@ export class DecksCrudConfig implements BaseCrudConfig {
     // "Locked" shows this flag. So: public deck = flag false, private = flag true.
     bulkActions: BulkAction[] = [
         {
-            title: "Make public",
+            title: "Unlock",
             icon: "lock_open",
             action: (rows) => this.bulkSetPrivate(rows, false),
         },
         {
-            title: "Make private",
+            title: "Lock",
             icon: "lock",
             action: (rows) => this.bulkSetPrivate(rows, true),
+        },
+        {
+            title: "Show in app",
+            icon: "visibility",
+            action: (rows) => this.bulkSetVisible(rows, true),
+        },
+        {
+            title: "Hide from app",
+            icon: "visibility_off",
+            action: (rows) => this.bulkSetVisible(rows, false),
         },
         {
             title: "Move into…",
@@ -118,11 +131,33 @@ export class DecksCrudConfig implements BaseCrudConfig {
         paginationOptions?: PaginationOptions,
         sortOptions?: SortingOptions,
     ) => {
-        return this.decksService.read(
-            paginationOptions?.pageIndex ?? 0,
-            filtersOptions,
-        );
+        return this.decksService
+            .read(paginationOptions?.pageIndex ?? 0, filtersOptions)
+            .pipe(
+                tap((res: any) =>
+                    (res?.data ?? []).forEach((d: any) =>
+                        this.titleById.set(d.id, d.title),
+                    ),
+                ),
+            );
     };
+
+    // Main table filters: search by name + "Inside deck" (everything under a deck)
+    filters: Form = {
+        title: { title: "Search by name", type: FieldType.STRING },
+        parent_id: {
+            title: "Inside deck",
+            type: FieldType.ASYNC_SELECT,
+            clearable: true,
+            columns: this.columns,
+            transoform: (data) => data,
+            requestFunction: this.requestFunction,
+            keyExtractor: (row) => row.id,
+            textExtractor: (id) => this.titleById.get(Number(id)) ?? id,
+            filters: this.pickerFilters,
+        },
+    };
+
 
     createForm: Form = {
         title: { title: "Title", type: FieldType.STRING },
@@ -133,7 +168,7 @@ export class DecksCrudConfig implements BaseCrudConfig {
             transoform: (data) => data,
             requestFunction: this.requestFunction,
             keyExtractor: (row) => row.id,
-            filters: this.filters,
+            filters: this.pickerFilters,
         },
         type: {
             title: "Type",
@@ -167,7 +202,7 @@ export class DecksCrudConfig implements BaseCrudConfig {
             transoform: (data) => data,
             requestFunction: this.requestFunction,
             keyExtractor: (row) => row.id,
-            filters: this.filters,
+            filters: this.pickerFilters,
         },
         type: {
             title: "Type",
@@ -346,14 +381,25 @@ export class DecksCrudConfig implements BaseCrudConfig {
     }
 
     async bulkSetPrivate(rows: any[], makePrivate: boolean) {
-        const word = makePrivate ? "private (locked, needs a code)" : "public (open to everyone)";
+        const word = makePrivate ? "locked (users need a code)" : "unlocked (open to everyone)";
         const ok = await this.confirm(
-            makePrivate ? "Make private" : "Make public",
+            makePrivate ? "Lock" : "Unlock",
             `Make ${rows.length} deck${rows.length == 1 ? "" : "s"} ${word}? ${this.titles(rows)}`,
         );
         if (!ok) return;
-        await this.runBulkWork(rows, makePrivate ? "Making decks private" : "Making decks public", (row) =>
+        await this.runBulkWork(rows, makePrivate ? "Locking decks" : "Unlocking decks", (row) =>
             firstValueFrom(this.decksService.update(row.id, { public: makePrivate })),
+        );
+    }
+
+    async bulkSetVisible(rows: any[], visible: boolean) {
+        const ok = await this.confirm(
+            visible ? "Show in app" : "Hide from app",
+            `${visible ? "Show" : "Hide"} ${rows.length} deck${rows.length == 1 ? "" : "s"} ${visible ? "to" : "from"} users? ${this.titles(rows)}`,
+        );
+        if (!ok) return;
+        await this.runBulkWork(rows, visible ? "Showing decks" : "Hiding decks", (row) =>
+            firstValueFrom(this.decksService.update(row.id, { visible })),
         );
     }
 
