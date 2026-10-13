@@ -6,6 +6,7 @@ import { DomSanitizer, SafeHtml } from "@angular/platform-browser";
 import { firstValueFrom } from "rxjs";
 import { ENV } from "../../environments/environment";
 import { AuthService } from "../../services/http-services/auth.service";
+import { geminiFetch } from "../../utils/gemini-json";
 import { CardEditorComponent } from "../../components/card-editor/card-editor.component";
 
 interface Proposal {
@@ -170,7 +171,7 @@ export class AiCardEditComponent {
     error = "";
     proposals: Proposal[] = [];
 
-    private readonly GEMINI_MODEL = "gemini-3.5-flash-lite";
+    private readonly GEMINI_MODEL = "gemini-2.5-flash";
     get modelName() {
         return this.GEMINI_MODEL;
     }
@@ -391,11 +392,7 @@ ${JSON.stringify(batch.map((c) => ({ id: c.id, question: c.q, answer: c.a })))}
 
     /** Sends one batch to Gemini. If the answer is cut off or unreadable, retries with smaller batches. */
     private async processBatch(batch: { id: number; type: string; q: string; a: string; data: any }[]): Promise<number[]> {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.GEMINI_MODEL}:generateContent?key=${this.apiKey}`;
-        const res = await fetch(url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
+        const res = await geminiFetch(this.apiKey, this.GEMINI_MODEL, {
                 contents: [{ parts: [{ text: this.buildPrompt(batch) }] }],
                 generationConfig: {
                     temperature: 0.2,
@@ -414,7 +411,6 @@ ${JSON.stringify(batch.map((c) => ({ id: c.id, question: c.q, answer: c.a })))}
                         },
                     },
                 },
-            }),
         });
         const json = await res.json();
         if (!res.ok) throw new Error(json?.error?.message || `Gemini error ${res.status}`);
