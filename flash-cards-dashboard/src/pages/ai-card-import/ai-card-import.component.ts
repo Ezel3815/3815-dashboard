@@ -8,7 +8,7 @@ import { ENV } from "../../environments/environment";
 import { AuthService } from "../../services/http-services/auth.service";
 import { CardEditorComponent } from "../../components/card-editor/card-editor.component";
 import { cleanCardHtml } from "../../utils/card-html";
-import { geminiJson } from "../../utils/gemini-json";
+import { geminiJson, geminiFetch } from "../../utils/gemini-json";
 
 interface DraftCard {
     question: string;
@@ -252,7 +252,7 @@ export class AiCardImportComponent {
     truncated = false; // true if Gemini ever cut its answer off while extracting
     private timer: any;
 
-    private readonly GEMINI_MODEL = "gemini-3.5-flash-lite";
+    private readonly GEMINI_MODEL = "gemini-2.5-flash";
     get modelName() {
         return this.GEMINI_MODEL;
     }
@@ -610,15 +610,10 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
     }
 
     private async callGemini(base64: string, mime: string, prompt: string) {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.GEMINI_MODEL}:generateContent?key=${this.apiKey}`;
         for (let attempt = 0; ; attempt++) {
-            const res = await fetch(url, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: base64 } }] }],
-                    generationConfig: { temperature: 0.2, maxOutputTokens: 8192, responseMimeType: "application/json" },
-                }),
+            const res = await geminiFetch(this.apiKey, this.GEMINI_MODEL, {
+                contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: base64 } }] }],
+                generationConfig: { temperature: 0.2, maxOutputTokens: 8192, responseMimeType: "application/json" },
             });
             const json = await res.json();
             if (res.ok) {
