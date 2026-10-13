@@ -1,3 +1,4 @@
+import { geminiFetch } from "./gemini-json";
 import { cleanCardHtml, clozeCount } from "./card-html";
 
 export interface ReviseOptions {
@@ -30,11 +31,7 @@ Rules:
 - Return ONLY a JSON object: {"question": "<full HTML of the front>", "answer": "<full HTML of the back>"}
 `.trim();
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${o.model}:generateContent?key=${o.apiKey}`;
-    const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+    const res = await geminiFetch(o.apiKey, o.model, {
             contents: [{ parts: [{ text: prompt }] }],
             generationConfig: {
                 temperature: 0.3,
@@ -46,7 +43,6 @@ Rules:
                     required: ["question", "answer"],
                 },
             },
-        }),
     });
     const json = await res.json();
     if (!res.ok) throw new Error(json?.error?.message || `Gemini error ${res.status}`);
