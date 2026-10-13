@@ -308,7 +308,7 @@ export class RestoreImagesComponent {
     apiKey = "";
     useAi = true;
     aiMsg = "";
-    private readonly GEMINI_MODEL = "gemini-3.5-flash-lite";
+    private readonly GEMINI_MODEL = "gemini-2.5-flash";
     private bgMods: any[] = [];
     private bgIdx = 0;
 
