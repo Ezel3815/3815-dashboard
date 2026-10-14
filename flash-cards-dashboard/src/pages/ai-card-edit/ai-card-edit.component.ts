@@ -171,7 +171,7 @@ export class AiCardEditComponent {
     error = "";
     proposals: Proposal[] = [];
 
-    private readonly GEMINI_MODEL = "gemini-2.5-flash";
+    private readonly GEMINI_MODEL = "gemini-3.5-flash"; // 2.5-flash shuts down 16 Oct 2026
     get modelName() {
         return this.GEMINI_MODEL;
     }
