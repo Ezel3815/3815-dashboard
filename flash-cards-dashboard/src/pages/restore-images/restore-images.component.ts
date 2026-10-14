@@ -87,6 +87,7 @@ const BG_PUBLIC_PATHS = [
                     <input type="number" [(ngModel)]="limit" min="1" max="100" style="width:64px" />
                 </label>
                 <button class="primary" (click)="load(false)" [disabled]="busy">Load cards</button>
+                <button (click)="clearLost()" [disabled]="busy" style="color:#b42318">Remove lost pictures</button>
                 @if (busy) { <span class="spin"></span><span class="small">Working…</span> }
             </div>
         </div>
@@ -323,6 +324,23 @@ export class RestoreImagesComponent {
         } catch {}
         this.loadDecks();
         this.load(false); // auto-load the first page on open, no need to click "Load cards"
+    }
+
+    // Removes only the dead picture link of cards in the selected deck (cards stay).
+    async clearLost() {
+        const params: any = {};
+        if (this.deckId != null) params.deck_id = String(this.deckId);
+        const where = this.deckId === null ? "ALL decks" : "this deck (and its sub-decks)";
+        const pre: any = await firstValueFrom(
+            this.http.get(`${ENV.BASE_URL}/image-restore/lost`, { params }),
+        );
+        if (!pre.pictures) return alert("No lost pictures found in " + where + ".");
+        if (!confirm(`Remove ${pre.pictures} lost pictures from ${pre.cards} cards in ${where}?\nThe cards themselves are NOT deleted.`)) return;
+        const res: any = await firstValueFrom(
+            this.http.delete(`${ENV.BASE_URL}/image-restore/lost`, { params }),
+        );
+        alert(`Done: ${res.pictures} pictures removed from ${res.cards} cards.`);
+        await this.load(false);
     }
 
     async loadDecks() {
