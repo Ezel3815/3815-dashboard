@@ -13,30 +13,42 @@ export interface GeminiJsonOptions {
 
 // Tries the preferred model first, then falls back to others when Google says
 // "high demand" (503), "rate limit" (429), "error" (500) or "model not found" (404).
-export const GEMINI_FALLBACKS = ["gemini-2.5-flash", "gemini-3.6-flash", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite"];
+export const GEMINI_FALLBACKS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.6-flash"];
 
 export async function geminiFetch(apiKey: string, model: string, body: any): Promise<Response> {
     const models = [model, ...GEMINI_FALLBACKS.filter((m) => m !== model)];
-    let last!: Response;
+    let last: Response | undefined;
+    let netErr = "";
     for (let round = 0; round < 2; round++) {
         for (const m of models) {
-            last = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${apiKey}`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(body),
-            });
+            // 2.5 models "think" by default, which makes them very slow: turn it off
+            const b = m.startsWith("gemini-2.5")
+                ? { ...body, generationConfig: { ...body.generationConfig, thinkingConfig: { thinkingBudget: 0 } } }
+                : body;
+            try {
+                last = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${apiKey}`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(b),
+                });
+            } catch (e: any) {
+                // browser-level network failure ("Load failed"): try the next model
+                netErr = String(e?.message || e);
+                continue;
+            }
             if (![404, 429, 500, 503].includes(last.status)) return last;
         }
-        await new Promise((r) => setTimeout(r, 8000));
+        if (round === 0) await new Promise((r) => setTimeout(r, 3000));
     }
-    return last;
+    if (last) return last;
+    throw new Error(`Could not reach Google (${netErr}). Check your internet, turn off VPN/ad-blocker, or the file may be too big (keep it under ~15MB).`);
 }
 
 export async function geminiJson(o: GeminiJsonOptions): Promise<{ data: any; truncated: boolean }> {
     const parts: any[] = [{ text: o.prompt }];
     if (o.file) parts.push({ inline_data: { mime_type: o.file.mime, data: o.file.base64 } });
 
-    for (let attempt = 0; ; attempt++) {
+    {
         const res = await geminiFetch(o.apiKey, o.model, {
                 contents: [{ parts }],
                 generationConfig: {
@@ -64,10 +76,6 @@ export async function geminiJson(o: GeminiJsonOptions): Promise<{ data: any; tru
                 } catch {}
             }
             throw new Error("The AI returned an unreadable answer. Try again.");
-        }
-        if ([429, 500, 503].includes(res.status) && attempt < 2) {
-            await new Promise((r) => setTimeout(r, 8000));
-            continue;
         }
         throw new Error(json?.error?.message || `Gemini error ${res.status}`);
     }
