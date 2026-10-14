@@ -252,7 +252,7 @@ export class AiCardImportComponent {
     truncated = false; // true if Gemini ever cut its answer off while extracting
     private timer: any;
 
-    private readonly GEMINI_MODEL = "gemini-2.5-flash";
+    private readonly GEMINI_MODEL = "gemini-3.8-flash";
     get modelName() {
         return this.GEMINI_MODEL;
     }
