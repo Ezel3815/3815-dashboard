@@ -43,7 +43,7 @@ interface FileMemory {
     imports: [CommonModule, FormsModule, MatProgressSpinnerModule, CardEditorComponent],
     template: `
         <div class="bar">
-            <label>Gemini API key (free, from aistudio.google.com)
+            <label>API key (Gemini key, or "mistral:YOURKEY" for free Mistral)
                 <input [(ngModel)]="apiKey" (ngModelChange)="saveKey()" type="password" style="width:260px" />
             </label>
             <label>Search deck by name
