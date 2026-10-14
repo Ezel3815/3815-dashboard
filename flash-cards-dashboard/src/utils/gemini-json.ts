@@ -133,7 +133,7 @@ async function mistralFetch(apiKey: string, body: any): Promise<Response> {
     }
 }
 
-export const GEMINI_FALLBACKS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.6-flash"];
+export const GEMINI_FALLBACKS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.1-flash-lite"];
 
 export async function geminiFetch(apiKey: string, model: string, body: any): Promise<Response> {
     if (apiKey.trim().toLowerCase().startsWith("mistral:")) return mistralFetch(apiKey.trim().slice(8).trim(), body);
@@ -141,11 +141,11 @@ export async function geminiFetch(apiKey: string, model: string, body: any): Pro
     const models = [model, ...GEMINI_FALLBACKS.filter((m) => m !== model)];
     let last: Response | undefined;
     let netErr = "";
-    for (let round = 0; round < 2; round++) {
+    for (let round = 0; round < 3; round++) {
         for (const m of models) {
-            // 2.5 models "think" by default, which makes them very slow: turn it off
-            const b = m.startsWith("gemini-2.5")
-                ? { ...body, generationConfig: { ...body.generationConfig, thinkingConfig: { thinkingBudget: 0 } } }
+            // 3.x models "think" by default, which makes them very slow: turn it off
+            const b = m.startsWith("gemini-3")
+                ? { ...body, generationConfig: { ...body.generationConfig, thinkingConfig: { thinkingLevel: "low" } } }
                 : body;
             try {
                 last = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${apiKey}`, {
@@ -160,7 +160,7 @@ export async function geminiFetch(apiKey: string, model: string, body: any): Pro
             }
             if (![404, 429, 500, 503].includes(last.status)) return last;
         }
-        if (round === 0) await new Promise((r) => setTimeout(r, 3000));
+        await new Promise((r) => setTimeout(r, 4000 * (round + 1)));
     }
     if (last) return last;
     throw new Error(`Could not reach Google (${netErr}). Check your internet, turn off VPN/ad-blocker, or the file may be too big (keep it under ~15MB).`);
