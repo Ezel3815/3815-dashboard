@@ -133,7 +133,9 @@ async function mistralFetch(apiKey: string, body: any): Promise<Response> {
     }
 }
 
-export const GEMINI_FALLBACKS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.1-flash-lite"];
+// Order matters: the NEWEST models (3.8, 3.6) are the ones everybody hammers, so they
+// answer "high demand" (503) most often. Start with the stable ones, newest last.
+export const GEMINI_FALLBACKS = ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash"];
 
 export async function geminiFetch(apiKey: string, model: string, body: any): Promise<Response> {
     if (apiKey.trim().toLowerCase().startsWith("mistral:")) return mistralFetch(apiKey.trim().slice(8).trim(), body);
