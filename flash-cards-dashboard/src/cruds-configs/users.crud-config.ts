@@ -54,7 +54,10 @@ export class UsersCrudConfig implements BaseCrudConfig {
         },
     ];
 
-    filters: Form = {};
+    filters: Form = {
+        email: { title: "Search by email", type: FieldType.STRING },
+        name: { title: "Search by name", type: FieldType.STRING },
+    };
 
     extraButtons: ControlButtonConfig[] = [
         {
