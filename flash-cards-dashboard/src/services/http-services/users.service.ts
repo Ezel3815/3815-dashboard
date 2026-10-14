@@ -15,11 +15,17 @@ export class UsersService {
     }
 
     read(page: number, filterObject: any): Observable<any> {
+        // partial text is enough: "gmail", "ahmad@", "@hotmail.com"...
+        const email = String(filterObject?.email ?? "").trim().toLowerCase();
+        const name = String(filterObject?.name ?? "").trim();
         return this._httpClient.get(`${ENV.BASE_URL}/users`, {
             params: ObjectToHttpParams({
-                ...filterObject,
                 skip: page * 15,
                 limit: 15,
+                filter: {
+                    ...(email ? { email: { contains: email } } : {}),
+                    ...(name ? { name: { contains: name } } : {}),
+                },
             }),
         });
     }
