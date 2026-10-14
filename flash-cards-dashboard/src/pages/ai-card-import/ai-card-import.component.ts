@@ -610,7 +610,7 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
     }
 
     private async callGemini(base64: string, mime: string, prompt: string) {
-        for (let attempt = 0; ; attempt++) {
+        {
             const res = await geminiFetch(this.apiKey, this.GEMINI_MODEL, {
                 contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: base64 } }] }],
                 generationConfig: { temperature: 0.2, maxOutputTokens: 8192, responseMimeType: "application/json" },
@@ -620,11 +620,6 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
                 if (json?.candidates?.[0]?.finishReason === "MAX_TOKENS") this.truncated = true;
                 const raw = (json?.candidates?.[0]?.content?.parts ?? []).map((x: any) => x?.text ?? "").join("");
                 return this.parseCards(raw);
-            }
-            // busy / rate limited: wait and retry twice
-            if ([429, 500, 503].includes(res.status) && attempt < 2) {
-                await new Promise((r) => setTimeout(r, 8000));
-                continue;
             }
             throw new Error(json?.error?.message || `Gemini error ${res.status}`);
         }
