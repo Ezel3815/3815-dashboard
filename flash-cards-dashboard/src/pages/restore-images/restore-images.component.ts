@@ -309,7 +309,7 @@ export class RestoreImagesComponent {
     apiKey = "";
     useAi = true;
     aiMsg = "";
-    private readonly GEMINI_MODEL = "gemini-2.5-flash";
+    private readonly GEMINI_MODEL = "gemini-3.5-flash"; // 2.5-flash shuts down 16 Oct 2026
     private bgMods: any[] = [];
     private bgIdx = 0;
 
