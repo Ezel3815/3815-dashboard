@@ -4,6 +4,7 @@ import { FormsModule } from "@angular/forms";
 import { HttpClient } from "@angular/common/http";
 import { MatProgressSpinnerModule } from "@angular/material/progress-spinner";
 import { firstValueFrom } from "rxjs";
+import { Router, NavigationEnd } from "@angular/router";
 import { ENV } from "../../environments/environment";
 import { AuthService } from "../../services/http-services/auth.service";
 import { CardEditorComponent } from "../../components/card-editor/card-editor.component";
@@ -272,6 +273,7 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
     constructor(
         private http: HttpClient,
         private auth: AuthService,
+        private router: Router,
     ) {
         try {
             this.apiKey = localStorage.getItem("gemini_api_key") || "";
@@ -284,6 +286,12 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
             }
         } catch {}
         this.loadDecks();
+        // The page stays alive while you're elsewhere, so refresh the deck list when you come back.
+        this.router.events.subscribe((ev) => {
+            if (ev instanceof NavigationEnd && ev.urlAfterRedirects.split("?")[0] === "/ai-cards") {
+                this.loadDecks().catch(() => {});
+            }
+        });
     }
 
     saveInstructions() {
