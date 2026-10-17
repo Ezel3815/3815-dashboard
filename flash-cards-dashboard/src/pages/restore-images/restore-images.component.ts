@@ -1,4 +1,5 @@
-import { Component, HostListener } from "@angular/core";
+import { Component, ElementRef, HostListener } from "@angular/core";
+import { Router, NavigationEnd } from "@angular/router";
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { HttpClient } from "@angular/common/http";
@@ -316,6 +317,8 @@ export class RestoreImagesComponent {
     constructor(
         private http: HttpClient,
         private auth: AuthService,
+        private router: Router,
+        private host: ElementRef<HTMLElement>,
     ) {
         try {
             this.field = localStorage.getItem("restore_field") || "";
@@ -323,6 +326,13 @@ export class RestoreImagesComponent {
             this.useAi = localStorage.getItem("restore_use_ai") !== "0";
         } catch {}
         this.loadDecks();
+        // The page stays alive while you're elsewhere, so refresh the deck list when you come back
+        // (the card list you are working on is left untouched).
+        this.router.events.subscribe((ev) => {
+            if (ev instanceof NavigationEnd && ev.urlAfterRedirects.split("?")[0] === "/restore-images") {
+                this.loadDecks().catch(() => {});
+            }
+        });
         this.load(false); // auto-load the first page on open, no need to click "Load cards"
     }
 
@@ -583,6 +593,8 @@ ${JSON.stringify(list)}`.trim();
     }
     @HostListener("document:paste", ["$event"])
     onDocPaste(e: ClipboardEvent) {
+        // This page can stay alive in the background: ignore pastes while it is not on screen.
+        if (!this.host.nativeElement.isConnected) return;
         const t = e.target as HTMLElement | null;
         if (e.defaultPrevented || t?.tagName === "INPUT" || t?.tagName === "TEXTAREA") return;
         const r = this.rows.find((x) => x.id === this.activeId);
