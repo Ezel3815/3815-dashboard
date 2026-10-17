@@ -15,6 +15,7 @@ import {
     UrlSegment,
 } from "@angular/router";
 import { TranslatePipe } from "../../pipes/translate.pipe";
+import { KeepAliveRouteReuseStrategy } from "../../app/keep-alive.strategy";
 
 @Component({
     selector: "app-nav",
@@ -35,7 +36,10 @@ import { TranslatePipe } from "../../pipes/translate.pipe";
 })
 export class NavComponent {
     title: string = "Flash Cards";
-    constructor(private router: Router) {}
+    constructor(
+        private router: Router,
+        private keepAlive: KeepAliveRouteReuseStrategy,
+    ) {}
     private breakpointObserver = inject(BreakpointObserver);
 
     menuItems = [
@@ -68,6 +72,7 @@ export class NavComponent {
     }
     logOut() {
         localStorage.removeItem("auth_token");
+        this.keepAlive.clear();
         this.router.navigate(["/auth/login"]);
     }
 }
