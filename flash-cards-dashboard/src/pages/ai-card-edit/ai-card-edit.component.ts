@@ -2,6 +2,7 @@ import { Component } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { HttpClient } from "@angular/common/http";
+import { Router, NavigationEnd } from "@angular/router";
 import { DomSanitizer, SafeHtml } from "@angular/platform-browser";
 import { firstValueFrom } from "rxjs";
 import { ENV } from "../../environments/environment";
@@ -185,11 +186,18 @@ export class AiCardEditComponent {
         private http: HttpClient,
         private auth: AuthService,
         private sanitizer: DomSanitizer,
+        private router: Router,
     ) {
         try {
             this.apiKey = localStorage.getItem("gemini_api_key") || "";
         } catch {}
         this.loadDecks();
+        // The page stays alive while you're elsewhere, so refresh the deck list when you come back.
+        this.router.events.subscribe((ev) => {
+            if (ev instanceof NavigationEnd && ev.urlAfterRedirects.split("?")[0] === "/ai-cards-edit") {
+                this.loadDecks().catch(() => {});
+            }
+        });
     }
 
     saveKey() {
