@@ -26,6 +26,7 @@ export const routes: Routes = [
         canActivate: [AuthGuard],
     },
     {
+        
         path: "auto-import",
         component: AutoImportComponent,
         canActivate: [AuthGuard],
