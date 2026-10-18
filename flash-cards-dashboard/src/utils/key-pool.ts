@@ -11,6 +11,16 @@ export interface PoolKey {
     last: number; // last time used (for fair rotation)
 }
 
+export const isClaudeKey = (k: string) => k.trim().startsWith("sk-ant-");
+export const isMistralKey = (k: string) => /^mistral:/i.test(k.trim());
+export const canSeePictures = (k: string) => !isMistralKey(k);
+
+export interface RunOpts {
+    prefer?: (key: string) => boolean; // use these keys first (falls back to the others)
+    only?: (key: string) => boolean; // use ONLY these keys
+    onlyMsg?: string;
+}
+
 export class PoolExhausted extends Error {}
 export class PoolStopped extends Error {}
 
@@ -72,9 +82,11 @@ export class KeyPool {
         return k.dead ? "dead" : k.until > Date.now() ? "cooling" : "ready";
     }
 
-    private pick(): PoolKey | undefined {
-        const u = this.usable().sort((a, b) => a.last - b.last); // least recently used first = fair spread
-        return u[0];
+    private pick(opts?: RunOpts): PoolKey | undefined {
+        let u = this.usable();
+        if (opts?.only) u = u.filter((k) => opts.only!(k.key));
+        else if (opts?.prefer) { const p = u.filter((k) => opts.prefer!(k.key)); if (p.length) u = p; }
+        return u.sort((a, b) => a.last - b.last)[0]; // least recently used first = fair spread
     }
 
     private classify(k: PoolKey, e: any) {
@@ -99,13 +111,14 @@ export class KeyPool {
     }
 
     /** Runs fn with a working key. Switches keys on errors. Throws PoolExhausted when no key can work soon. */
-    async run<T>(fn: (key: string) => Promise<T>, maxWaitMs = 120e3): Promise<T> {
+    async run<T>(fn: (key: string) => Promise<T>, maxWaitMs = 120e3, opts?: RunOpts): Promise<T> {
         let failures = 0;
         for (;;) {
             if (this.stopped) throw new PoolStopped("Stopped");
-            const k = this.pick();
+            const k = this.pick(opts);
             if (!k) {
-                const live = this.keys.filter((x) => !x.dead);
+                const live = this.keys.filter((x) => !x.dead && (!opts?.only || opts.only(x.key)));
+                if (!live.length && opts?.only) throw new PoolExhausted(opts.onlyMsg || "No suitable key for this step.");
                 if (!live.length) throw new PoolExhausted("No working API key left. Add a new key.");
                 const wait = Math.min(...live.map((x) => x.until)) - Date.now();
                 if (wait > maxWaitMs) throw new PoolExhausted("Every key reached its limit. Add keys, or resume later when a limit resets.");
