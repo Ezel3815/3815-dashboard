@@ -1,15 +1,14 @@
 import { Component, OnDestroy } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
-import { HttpClient } from "@angular/common/http";
 import { MatProgressSpinnerModule } from "@angular/material/progress-spinner";
-import { firstValueFrom } from "rxjs";
 import { ENV } from "../../environments/environment";
 import { AuthService } from "../../services/http-services/auth.service";
 import { CardEditorComponent } from "../../components/card-editor/card-editor.component";
 import { cleanCardHtml } from "../../utils/card-html";
 import { geminiJson } from "../../utils/gemini-json";
-import { KeyPool, PoolExhausted, PoolStopped, keyLabel } from "../../utils/key-pool";
+import { KeyPool, PoolExhausted, PoolStopped } from "../../utils/key-pool";
+import { KeyPanelComponent } from "../../components/key-panel/key-panel.component";
 
 interface Draft { question: string; answer: string; status: "pending" | "saving" | "saved" | "error"; msg: string }
 type LStatus = "queued" | "needs-file" | "extracting" | "checking" | "review" | "saving" | "done" | "error";
@@ -23,6 +22,7 @@ interface Doctor { id: string; name: string; deckId: number | null; lectures: Le
 interface Missed { location: string; topic: string; detail: string }
 
 const MAX_BYTES = 18 * 1024 * 1024;
+const MAX_TITLE = 15; // the backend refuses deck names longer than this
 const JOB_KEY = "auto_import_job";
 const uid = () => Math.random().toString(36).slice(2, 9);
 const plain = (h: string) => (h ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
@@ -30,30 +30,9 @@ const plain = (h: string) => (h ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, 
 @Component({
     selector: "app-auto-import",
     standalone: true,
-    imports: [CommonModule, FormsModule, MatProgressSpinnerModule, CardEditorComponent],
+    imports: [CommonModule, FormsModule, MatProgressSpinnerModule, CardEditorComponent, KeyPanelComponent],
     template: `
-        <!-- ============ 1. API KEYS ============ -->
-        <section class="panel">
-            <div class="h"><b>1 · API keys</b>
-                <span class="small">{{ pool.usable().length }} ready · {{ pool.keys.length }} total. The AI switches to the next key by itself when one hits its limit.</span>
-            </div>
-            <div class="bar">
-                <label class="grow">One key per line (Gemini key as it is, <code>mistral:KEY</code> for Mistral, or a Claude <code>sk-ant-…</code> key)
-                    <textarea rows="4" [(ngModel)]="keysText" (blur)="applyKeys()" placeholder="AIza…&#10;AIza…&#10;mistral:…" style="font-family:monospace;font-size:12px;width:100%"></textarea>
-                </label>
-                <div class="keys">
-                    @for (k of pool.keys; track k.key) {
-                        <div class="key" [class.cool]="pool.state(k)==='cooling'" [class.dead]="pool.state(k)==='dead'">
-                            <b>{{ label(k.key) }}</b>
-                            <span>{{ pool.state(k)==='ready' ? 'ready' : pool.state(k)==='dead' ? k.reason : k.reason + ' · back ' + backIn(k.until) }}</span>
-                            <span class="small">{{ k.ok }} calls</span>
-                        </div>
-                    }
-                </div>
-                <button (click)="applyKeys(); pool.reviveAll()">Retry all keys</button>
-            </div>
-            @if (pool.waitingMsg) { <p class="warn">{{ pool.waitingMsg }}</p> }
-        </section>
+        <app-key-panel [pool]="pool"></app-key-panel>
 
         <!-- ============ 2. STRUCTURE ============ -->
         <section class="panel">
@@ -70,6 +49,7 @@ const plain = (h: string) => (h ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, 
                 <button class="ghost" (click)="loadYears()" [disabled]="running">Refresh years</button>
                 <label>Subject name (pick an existing one or type a new one)
                     <input [(ngModel)]="subject" (ngModelChange)="persist()" [disabled]="running || yearId == null" dir="auto" list="subjectList" style="width:280px" />
+                    @if (subject.trim().length > MAX_TITLE) { <span class="bad small">{{ subject.trim().length }}/{{ MAX_TITLE }}: too long for a new deck name</span> }
                     <datalist id="subjectList">@for (t of subjectOptions(); track t) { <option [value]="t"></option> }</datalist>
                 </label>
                 <button (click)="addDoctor()" [disabled]="running">+ Add doctor</button>
@@ -80,6 +60,7 @@ const plain = (h: string) => (h ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, 
                     <div class="bar">
                         <label>Doctor name
                             <input [(ngModel)]="d.name" (ngModelChange)="persist()" [disabled]="running" dir="auto" style="width:220px" />
+                            @if (d.name.trim().length > MAX_TITLE) { <span class="bad small">{{ d.name.trim().length }}/{{ MAX_TITLE }}: too long for a new deck name</span> }
                         </label>
                         <button class="ghost" (click)="removeDoctor(d)" [disabled]="running">Remove doctor</button>
                     </div>
@@ -97,6 +78,7 @@ const plain = (h: string) => (h ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, 
                     @for (l of d.lectures; track l.id) {
                         <div class="lec-row">
                             <input [(ngModel)]="l.name" (ngModelChange)="persist()" [disabled]="running || l.status==='done'" dir="auto" />
+                            @if (l.name.trim().length > MAX_TITLE) { <span class="bad small">{{ l.name.trim().length }}/{{ MAX_TITLE }}: too long, shorten it</span> }
                             @if (l.fileName) { <span class="small">{{ l.fileName }} · {{ mb(l.size) }} MB</span> }
                             <span class="chip" [attr.data-s]="l.status">{{ l.status }}</span>
                             @if (!l.file && l.status !== 'done' && l.status !== 'review') {
@@ -243,8 +225,7 @@ const plain = (h: string) => (h ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, 
 export class AutoImportComponent implements OnDestroy {
     readonly MODEL = "gemini-3.5-flash";
     private readonly BATCH = 25;
-    pool = new KeyPool();
-    keysText = "";
+    pool = KeyPool.shared();
     subject = "";
     yearId: number | null = null;
     years: { id: number; title: string }[] = [];
@@ -260,8 +241,7 @@ export class AutoImportComponent implements OnDestroy {
         if (this.running || this.reviewCount() > 0) { e.preventDefault(); e.returnValue = ""; }
     };
 
-    constructor(private http: HttpClient, private auth: AuthService) {
-        this.keysText = this.pool.text();
+    constructor(private auth: AuthService) {
         try {
             const c = JSON.parse(localStorage.getItem("ai_import_colors") || "null");
             if (c) { this.colorize = c.colorize !== false; this.mainColor = c.main || this.mainColor; this.hiColor = c.hi || this.hiColor; }
@@ -296,11 +276,9 @@ export class AutoImportComponent implements OnDestroy {
     }
 
     // ---------- small helpers ----------
-    label = keyLabel;
+    readonly MAX_TITLE = MAX_TITLE;
     mb(n: number) { return (n / 1048576).toFixed(1); }
-    backIn(t: number) { const s = Math.max(0, Math.round((t - Date.now()) / 1000)); return s > 3600 ? Math.round(s / 3600) + "h" : s > 60 ? Math.round(s / 60) + "m" : s + "s"; }
     private say(m: string) { this.log = [`${new Date().toLocaleTimeString()}  ${m}`, ...this.log].slice(0, 300); }
-    applyKeys() { this.pool.setFromText(this.keysText); }
     persist() {
         clearTimeout(this.persistTimer);
         this.persistTimer = setTimeout(() => {
@@ -373,7 +351,12 @@ export class AutoImportComponent implements OnDestroy {
 
     // ---------- backend: decks and cards ----------
     private headers() { return { "Content-Type": "application/json", Authorization: `${this.auth.getToken()}` }; }
-    private async hierarchy(): Promise<any[]> { return (await firstValueFrom(this.http.get<any[]>(`${ENV.BASE_URL}/decks/hierarchy`))) ?? []; }
+    // plain fetch (not HttpClient) so the big full-screen loading overlay does not pop up on every folder step
+    private async hierarchy(): Promise<any[]> {
+        const res = await fetch(`${ENV.BASE_URL}/decks/hierarchy`, { headers: this.headers() });
+        if (!res.ok) throw new Error(`Could not read the decks (${res.status})`);
+        return (await res.json()) ?? [];
+    }
     private childrenOf(roots: any[], parentId: number | null): any[] {
         if (parentId == null) return roots;
         const find = (ns: any[]): any => { for (const n of ns ?? []) { if (n.id === parentId) return n; const h = find(n.children); if (h) return h; } };
@@ -384,10 +367,14 @@ export class AutoImportComponent implements OnDestroy {
         const match = (roots: any[]) => this.childrenOf(roots, parentId).find((n: any) => n.by_admin !== false && String(n.title).trim().toLowerCase() === t.toLowerCase());
         const hit = match(await this.hierarchy());
         if (hit) { this.say(`Using existing folder "${t}"`); return hit.id; }
+        if (t.length > MAX_TITLE) throw new Error(`"${t}" is ${t.length} characters. Deck names can be at most ${MAX_TITLE}: shorten it and press Resume.`);
         const body: any = { title: t, type, order, visible: !this.hideNew, public: false };
         if (parentId != null) body.parent_id = parentId;
         const res = await fetch(`${ENV.BASE_URL}/decks/`, { method: "POST", headers: this.headers(), body: JSON.stringify(body) });
-        if (!res.ok) throw new Error(`Could not create "${t}" (${res.status})`);
+        if (!res.ok) {
+            let why = ""; try { const j = await res.json(); why = Array.isArray(j?.message) ? j.message.join(", ") : String(j?.message ?? ""); } catch {}
+            throw new Error(`Could not create "${t}" (${res.status}) ${why}`.trim());
+        }
         let id: any; try { const j = await res.json(); id = j?.id ?? j?.data?.id; } catch {}
         if (!id) id = match(await this.hierarchy())?.id;
         if (!id) throw new Error(`Created "${t}" but could not find its id`);
@@ -449,7 +436,7 @@ Return ONLY a JSON array, no markdown fences, no commentary, in this exact shape
         return n;
     }
     private ai(prompt: string, src: { base64: string; mime: string }, schema?: any) {
-        return this.pool.run((key) => geminiJson({ apiKey: key, model: this.MODEL, prompt, file: src, schema, fast: true }));
+        return this.pool.run((key) => geminiJson({ apiKey: key, model: this.MODEL, prompt, file: src, schema, fast: true }), 120e3, { role: "write" });
     }
     private chk() { if (this.pool.stopped) throw new PoolStopped("Paused"); }
 
@@ -538,7 +525,6 @@ Return ONLY a JSON array: [ { "question": "...", "answer": "..." } ]`,
 
     // ---------- run control ----------
     async start() {
-        this.applyKeys();
         this.banner = ""; this.running = true; this.pool.stopped = false;
         try { if ("Notification" in window && Notification.permission === "default") Notification.requestPermission(); } catch {}
         try { this.wake = await (navigator as any).wakeLock?.request("screen"); } catch {}
