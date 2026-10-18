@@ -19,7 +19,7 @@ interface Lecture {
     drafts: Draft[]; saved: { q: string; a: string }[]; rejected: string[];
     deckId: number | null; open: boolean; shown: number; extracted: boolean;
 }
-interface Doctor { id: string; name: string; deckId: number | null; lectures: Lecture[] }
+interface Doctor { id: string; name: string; deckId: number | null; lectures: Lecture[]; names?: string }
 interface Missed { location: string; topic: string; detail: string }
 
 const MAX_BYTES = 18 * 1024 * 1024;
@@ -61,8 +61,16 @@ const plain = (h: string) => (h ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, 
                 <span class="small">Folders are created for you: Subject (package) › Doctor (package) › Lecture (cards deck). Existing folders with the same name are reused.</span>
             </div>
             <div class="bar">
-                <label>Subject name
-                    <input [(ngModel)]="subject" (ngModelChange)="persist()" [disabled]="running" dir="auto" style="width:260px" />
+                <label>Year
+                    <select [(ngModel)]="yearId" (ngModelChange)="persist()" [disabled]="running" style="min-width:200px" dir="auto">
+                        <option [ngValue]="null">Choose the year…</option>
+                        @for (y of years; track y.id) { <option [ngValue]="y.id">{{ y.title }}</option> }
+                    </select>
+                </label>
+                <button class="ghost" (click)="loadYears()" [disabled]="running">Refresh years</button>
+                <label>Subject name (pick an existing one or type a new one)
+                    <input [(ngModel)]="subject" (ngModelChange)="persist()" [disabled]="running || yearId == null" dir="auto" list="subjectList" style="width:280px" />
+                    <datalist id="subjectList">@for (t of subjectOptions(); track t) { <option [value]="t"></option> }</datalist>
                 </label>
                 <button (click)="addDoctor()" [disabled]="running">+ Add doctor</button>
                 <button (click)="resetJob()" [disabled]="running" class="ghost">Start a new subject</button>
@@ -73,18 +81,26 @@ const plain = (h: string) => (h ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, 
                         <label>Doctor name
                             <input [(ngModel)]="d.name" (ngModelChange)="persist()" [disabled]="running" dir="auto" style="width:220px" />
                         </label>
-                        <label>Add lecture files (PDF or images, select many)
-                            <input type="file" multiple accept="application/pdf,image/*" [disabled]="running" (change)="addFiles(d, $event)" />
-                        </label>
                         <button class="ghost" (click)="removeDoctor(d)" [disabled]="running">Remove doctor</button>
+                    </div>
+                    <div class="bar">
+                        <label class="grow">Lecture names of this doctor (one per line, in order)
+                            <textarea [(ngModel)]="d.names" rows="3" dir="auto" [disabled]="running" style="width:100%" placeholder="Lecture 1&#10;Lecture 2&#10;Lecture 3"></textarea>
+                        </label>
+                        <button (click)="addLectures(d)" [disabled]="running || !(d.names || '').trim()">Add these lectures</button>
+                        @if (d.lectures.length) {
+                            <label>Or choose ALL the PDFs at once (matched in order to the lectures that have no file yet)
+                                <input type="file" multiple accept="application/pdf,image/*" [disabled]="running" (change)="assignMany(d, $event)" />
+                            </label>
+                        }
                     </div>
                     @for (l of d.lectures; track l.id) {
                         <div class="lec-row">
                             <input [(ngModel)]="l.name" (ngModelChange)="persist()" [disabled]="running || l.status==='done'" dir="auto" />
-                            <span class="small">{{ l.fileName }} · {{ mb(l.size) }} MB</span>
+                            @if (l.fileName) { <span class="small">{{ l.fileName }} · {{ mb(l.size) }} MB</span> }
                             <span class="chip" [attr.data-s]="l.status">{{ l.status }}</span>
-                            @if (l.status === 'needs-file') {
-                                <input type="file" accept="application/pdf,image/*" (change)="reattach(l, $event)" />
+                            @if (!l.file && l.status !== 'done' && l.status !== 'review') {
+                                <input type="file" accept="application/pdf,image/*" [disabled]="running" (change)="reattach(l, $event)" />
                             }
                             <button class="ghost" (click)="removeLecture(d, l)" [disabled]="running">✕</button>
                             @if (l.msg) { <span class="small" [class.bad]="l.status==='error'">{{ l.msg }}</span> }
@@ -230,6 +246,9 @@ export class AutoImportComponent implements OnDestroy {
     pool = new KeyPool();
     keysText = "";
     subject = "";
+    yearId: number | null = null;
+    years: { id: number; title: string }[] = [];
+    private roots: any[] = [];
     doctors: Doctor[] = [];
     instructions = ""; cardCount: number | null = null; passes = 1; parallel = 1;
     colorize = true; mainColor = "#009688"; hiColor = "#673ab7"; hideNew = false; autoApprove = false;
@@ -251,7 +270,7 @@ export class AutoImportComponent implements OnDestroy {
             if (s) { this.cardCount = s.cardCount ?? null; this.passes = s.passes ?? 1; this.parallel = s.parallel ?? 1; this.hideNew = !!s.hideNew; this.autoApprove = !!s.autoApprove; }
             const j = JSON.parse(localStorage.getItem(JOB_KEY) || "null");
             if (j) {
-                this.subject = j.subject || ""; this.subjectId = j.subjectId ?? null; this.doctors = j.doctors ?? [];
+                this.subject = j.subject || ""; this.yearId = j.yearId ?? null; this.subjectId = j.subjectId ?? null; this.doctors = j.doctors ?? [];
                 for (const d of this.doctors) for (const l of d.lectures) {
                     l.file = null; l.open = false; l.shown = 50;
                     if (l.status === "saving") l.status = "review";
@@ -262,8 +281,19 @@ export class AutoImportComponent implements OnDestroy {
             }
         } catch {}
         window.addEventListener("beforeunload", this.onUnload);
+        this.loadYears().catch(() => {});
     }
     ngOnDestroy() { window.removeEventListener("beforeunload", this.onUnload); }
+
+    // ---------- years and subjects ----------
+    async loadYears() {
+        this.roots = await this.hierarchy();
+        this.years = this.roots.filter((r) => r.by_admin !== false).map((r) => ({ id: r.id, title: r.title }));
+    }
+    subjectOptions(): string[] {
+        const y = this.roots.find((r) => r.id === this.yearId);
+        return (y?.children ?? []).filter((c: any) => c.by_admin !== false).map((c: any) => c.title);
+    }
 
     // ---------- small helpers ----------
     label = keyLabel;
@@ -276,7 +306,7 @@ export class AutoImportComponent implements OnDestroy {
         this.persistTimer = setTimeout(() => {
             try {
                 const doctors = this.doctors.map((d) => ({ ...d, lectures: d.lectures.map(({ file, ...l }) => l) }));
-                localStorage.setItem(JOB_KEY, JSON.stringify({ subject: this.subject, subjectId: this.subjectId, doctors }));
+                localStorage.setItem(JOB_KEY, JSON.stringify({ subject: this.subject, yearId: this.yearId, subjectId: this.subjectId, doctors }));
             } catch { /* storage full: work continues, just not restorable */ }
         }, 400);
     }
@@ -293,7 +323,7 @@ export class AutoImportComponent implements OnDestroy {
     allDone() { return this.allLectures().length > 0 && this.allLectures().every(({ l }) => l.status === "done"); }
     hasProgress() { return this.allLectures().some(({ l }) => l.status !== "queued"); }
     canStart() {
-        return !!this.subject.trim() && this.pool.keys.some((k) => !k.dead) &&
+        return this.yearId != null && !!this.subject.trim() && this.pool.keys.some((k) => !k.dead) &&
             this.allLectures().some(({ l }) => l.status === "queued" || (l.status === "error" && l.file));
     }
     summary() {
@@ -308,27 +338,37 @@ export class AutoImportComponent implements OnDestroy {
     removeLecture(d: Doctor, l: Lecture) { d.lectures = d.lectures.filter((x) => x !== l); this.persist(); }
     resetJob() {
         if (this.reviewCount() && !confirm("There are cards still waiting for review. Throw them away and start a new subject?")) return;
-        this.doctors = []; this.subject = ""; this.subjectId = null; this.log = []; this.banner = "";
+        this.doctors = []; this.subject = ""; this.yearId = null; this.subjectId = null; this.log = []; this.banner = "";
         try { localStorage.removeItem(JOB_KEY); } catch {}
     }
-    addFiles(d: Doctor, ev: Event) {
-        const input = ev.target as HTMLInputElement;
-        const files = Array.from(input.files ?? []).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-        for (const f of files) {
-            if (!(f.type === "application/pdf" || f.type.startsWith("image/"))) { this.say(`Skipped ${f.name}: only PDF or images are supported`); continue; }
-            const tooBig = f.size > MAX_BYTES;
-            d.lectures.push({
-                id: uid(), name: f.name.replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").trim(), fileName: f.name, size: f.size, file: tooBig ? null : f,
-                status: tooBig ? "error" : "queued", msg: tooBig ? "File is over 18 MB, the AI cannot take it. Split the PDF into parts." : "",
-                progress: "", drafts: [], saved: [], rejected: [], deckId: null, open: false, shown: 50, extracted: false,
-            });
-        }
-        input.value = ""; this.persist();
+    private newLecture(name: string): Lecture {
+        return { id: uid(), name, fileName: "", size: 0, file: null, status: "needs-file", msg: "Choose the PDF for this lecture", progress: "", drafts: [], saved: [], rejected: [], deckId: null, open: false, shown: 50, extracted: false };
+    }
+    addLectures(d: Doctor) {
+        const names = (d.names ?? "").split("\n").map((x) => x.trim()).filter(Boolean);
+        for (const n of names) if (!d.lectures.some((l) => l.name.trim().toLowerCase() === n.toLowerCase())) d.lectures.push(this.newLecture(n));
+        d.names = ""; this.persist();
+    }
+    private setFile(l: Lecture, f: File) {
+        if (!(f.type === "application/pdf" || f.type.startsWith("image/"))) { l.status = "error"; l.msg = "Only PDF or image files are supported."; return; }
+        l.fileName = f.name; l.size = f.size;
+        if (f.size > MAX_BYTES) { l.file = null; l.status = "error"; l.msg = "File is over 18 MB, the AI cannot take it. Split the PDF into parts."; return; }
+        l.file = f; l.status = "queued"; l.msg = "";
     }
     reattach(l: Lecture, ev: Event) {
-        const f = (ev.target as HTMLInputElement).files?.[0];
-        if (!f) return;
-        l.file = f; l.fileName = f.name; l.size = f.size; l.status = "queued"; l.msg = ""; this.persist();
+        const input = ev.target as HTMLInputElement;
+        const f = input.files?.[0];
+        if (f) { this.setFile(l, f); this.persist(); }
+        input.value = "";
+    }
+    /** Many files at once: matched in order to this doctor's lectures that still have no file. */
+    assignMany(d: Doctor, ev: Event) {
+        const input = ev.target as HTMLInputElement;
+        const files = Array.from(input.files ?? []).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+        const empty = d.lectures.filter((l) => !l.file && l.status !== "done" && l.status !== "review");
+        files.slice(0, empty.length).forEach((f, i) => this.setFile(empty[i], f));
+        if (files.length !== empty.length) this.say(`${d.name}: you chose ${files.length} files for ${empty.length} lectures without a file. Check the matching below.`);
+        input.value = ""; this.persist();
     }
 
     // ---------- backend: decks and cards ----------
@@ -355,15 +395,16 @@ export class AutoImportComponent implements OnDestroy {
         return id;
     }
     private async buildFolders() {
-        this.subjectId = await this.ensureDeck(this.subject, "PACKAGE_DECK", null, 0);
+        this.subjectId = await this.ensureDeck(this.subject, "PACKAGE_DECK", this.yearId, 0);
         let di = 0;
         for (const d of this.doctors) {
             di++;
-            if (!d.name.trim() || !d.lectures.some((l) => l.status === "queued" || l.deckId == null)) continue;
+            const todo = d.lectures.filter((l) => l.file && l.deckId == null && l.name.trim() && l.status === "queued");
+            if (!d.name.trim() || !todo.length) continue;
             d.deckId = d.deckId ?? (await this.ensureDeck(d.name, "PACKAGE_DECK", this.subjectId, di));
-            let li = 0;
-            for (const l of d.lectures) { li++; if (l.deckId == null && l.name.trim()) l.deckId = await this.ensureDeck(l.name, "CARDS_DECK", d.deckId, li); }
+            for (const l of todo) l.deckId = await this.ensureDeck(l.name, "CARDS_DECK", d.deckId, d.lectures.indexOf(l) + 1);
         }
+        this.loadYears().catch(() => {});
         this.persist();
     }
 
