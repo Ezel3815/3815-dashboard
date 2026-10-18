@@ -17,6 +17,7 @@ import { RestoreImagesComponent } from "../pages/restore-images/restore-images.c
 import { AiCardImportComponent } from "../pages/ai-card-import/ai-card-import.component";
 import { AiCardEditComponent } from "../pages/ai-card-edit/ai-card-edit.component";
 import { AutoImportComponent } from "../pages/auto-import/auto-import.component";
+import { AutoPolishComponent } from "../pages/auto-polish/auto-polish.component";
 import { SubjectsComponent } from "../pages/subjects/subjects.component";
 
 export const routes: Routes = [
@@ -26,7 +27,11 @@ export const routes: Routes = [
         canActivate: [AuthGuard],
     },
     {
-        
+        path: "auto-polish",
+        component: AutoPolishComponent,
+        canActivate: [AuthGuard],
+    },
+    {
         path: "auto-import",
         component: AutoImportComponent,
         canActivate: [AuthGuard],
