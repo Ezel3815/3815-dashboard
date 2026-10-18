@@ -6,7 +6,8 @@ import { ENV } from "../../environments/environment";
 import { AuthService } from "../../services/http-services/auth.service";
 import { cleanCardHtml } from "../../utils/card-html";
 import { geminiJson } from "../../utils/gemini-json";
-import { KeyPool, PoolExhausted, PoolStopped, keyLabel, isClaudeKey, canSeePictures } from "../../utils/key-pool";
+import { KeyPool, PoolExhausted, PoolStopped, isClaudeKey, canSeePictures } from "../../utils/key-pool";
+import { KeyPanelComponent } from "../../components/key-panel/key-panel.component";
 
 interface Cand { thumb: string; title: string; src: string; lic: string }
 interface PCard { id: number; deckId: number; deck: string; type: string; data: any; q: string; a: string; side: "front" | "back"; noPic: boolean }
@@ -30,26 +31,9 @@ const BG_PATHS = [undefined, `https://cdn.jsdelivr.net/npm/@imgly/background-rem
 @Component({
     selector: "app-auto-polish",
     standalone: true,
-    imports: [CommonModule, FormsModule, MatProgressSpinnerModule],
+    imports: [CommonModule, FormsModule, MatProgressSpinnerModule, KeyPanelComponent],
     template: `
-        <section class="panel">
-            <div class="h"><b>1 · API keys</b>
-                <span class="small">{{ pool.usable().length }} ready · {{ pool.keys.length }} total. Claude keys are used first for judging (best quality); pictures need a Gemini or Claude key.</span></div>
-            <div class="bar">
-                <label class="grow">One key per line
-                    <textarea rows="3" [(ngModel)]="keysText" (blur)="pool.setFromText(keysText)" style="font-family:monospace;font-size:12px;width:100%"></textarea>
-                </label>
-                <div class="keys">
-                    @for (k of pool.keys; track k.key) {
-                        <div class="key" [class.cool]="pool.state(k)==='cooling'" [class.dead]="pool.state(k)==='dead'">
-                            <b>{{ label(k.key) }}</b><span>{{ pool.state(k)==='ready' ? 'ready' : k.reason }}</span>
-                        </div>
-                    }
-                </div>
-                <button (click)="pool.setFromText(keysText); pool.reviveAll()">Retry all keys</button>
-            </div>
-            @if (pool.waitingMsg) { <p class="warn">{{ pool.waitingMsg }}</p> }
-        </section>
+        <app-key-panel [pool]="pool"></app-key-panel>
 
         <section class="panel">
             <div class="h"><b>2 · What to polish</b>
@@ -198,10 +182,10 @@ const BG_PATHS = [undefined, `https://cdn.jsdelivr.net/npm/@imgly/background-rem
     `],
 })
 export class AutoPolishComponent {
-    readonly GEMINI = "gemini-3.5-flash";
+    readonly GEMINI = "gemini-3.5-flash"; // writer model (Auto Import)
+    readonly JUDGE = "gemini-3.8-flash"; // judge model: a different, newer model than the writer; falls back by itself if busy
     readonly CLAUDE = "claude-sonnet-5-5";
-    pool = new KeyPool();
-    keysText = "";
+    pool = KeyPool.shared();
     nodes: Node[] = []; nodeId: number | null = null; search = "";
     done = new Set<number>();
     srcFile: File | null = null;
@@ -209,10 +193,8 @@ export class AutoPolishComponent {
     running = false; applying = false; banner = ""; progress = ""; log: string[] = [];
     fixes: Fix[] = []; dups: Dup[] = []; rems: Rem[] = []; imgs: Img[] = []; noPicture: string[] = [];
     private src: { base64: string; mime: string } | null = null;
-    label = keyLabel;
 
     constructor(private auth: AuthService) {
-        this.keysText = this.pool.text();
         try { this.done = new Set(JSON.parse(localStorage.getItem("auto_polish_done") || "[]")); } catch {}
         this.loadTree().catch(() => {});
         window.addEventListener("beforeunload", (e) => { if (this.running || this.applying) { e.preventDefault(); e.returnValue = ""; } });
@@ -247,10 +229,10 @@ export class AutoPolishComponent {
     // best judge first: Claude keys (strongest), else Gemini. `pics` = the step looks at pictures.
     private ai(prompt: string, schema: any, o: { file?: any; files?: any[]; pics?: boolean; maxTokens?: number } = {}) {
         return this.pool.run((key) => geminiJson({
-            apiKey: key, model: isClaudeKey(key) ? this.CLAUDE : this.GEMINI, prompt, schema, file: o.file, files: o.files, fast: true, maxTokens: o.maxTokens,
+            apiKey: key, model: isClaudeKey(key) ? this.CLAUDE : this.JUDGE, prompt, schema, file: o.file, files: o.files, fast: true, maxTokens: o.maxTokens,
         }), 120e3, o.pics
-            ? { only: canSeePictures, onlyMsg: "Pictures need a Gemini or Claude key. Add one." }
-            : { prefer: isClaudeKey });
+            ? { only: canSeePictures, role: "pics", onlyMsg: "Pictures need a Gemini or Claude key. Add one." }
+            : { prefer: isClaudeKey, role: "review" });
     }
 
     // ---------- loading cards of one deck ----------
@@ -288,7 +270,6 @@ export class AutoPolishComponent {
     async analyze() {
         const node = this.nodes.find((n) => n.id === this.nodeId);
         if (!node) return;
-        this.pool.setFromText(this.keysText);
         this.running = true; this.banner = ""; this.pool.stopped = false;
         this.fixes = []; this.dups = []; this.rems = []; this.imgs = []; this.noPicture = [];
         try {
