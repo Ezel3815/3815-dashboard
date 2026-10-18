@@ -49,6 +49,7 @@ export class NavComponent {
         { path: "codes", title: "Codes" },
         { path: "restore-images", title: "Restore images" },
         { path: "auto-import", title: "Auto Import (full automation)" },
+        { path: "auto-polish", title: "Auto Polish (review + pictures)" },
         { path: "ai-cards", title: "AI Card Import" },
         { path: "ai-cards-edit", title: "AI Card Edit" },
     ];
