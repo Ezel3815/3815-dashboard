@@ -8,6 +8,7 @@ export interface GeminiJsonOptions {
     prompt: string;
     schema?: any;
     file?: { base64: string; mime: string };
+    files?: { base64: string; mime: string }[]; // extra pictures (Gemini / Claude keys only)
     maxTokens?: number;
     fast?: boolean; // key-pool mode: no long waits, report 429 at once so the next key can be used
 }
@@ -18,7 +19,7 @@ export interface GeminiJsonOptions {
 // and return the answer in Gemini's shape so the rest of the app works unchanged.
 const CLAUDE_MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5"];
 
-async function claudeFetch(apiKey: string, body: any): Promise<Response> {
+async function claudeFetch(apiKey: string, body: any, preferred?: string): Promise<Response> {
     const parts: any[] = body?.contents?.[0]?.parts ?? [];
     const content: any[] = [];
     for (const p of parts) {
@@ -34,7 +35,8 @@ async function claudeFetch(apiKey: string, body: any): Promise<Response> {
     for (const p of parts) if (p.text) content.push({ type: "text", text: p.text + "\n\nReturn ONLY valid JSON, no markdown fences, no commentary." });
     let last: Response | undefined;
     let netErr = "";
-    for (const m of CLAUDE_MODELS) {
+    const order = preferred?.startsWith("claude-") ? [preferred, ...CLAUDE_MODELS.filter((x) => x !== preferred)] : CLAUDE_MODELS;
+    for (const m of order) {
         try {
             last = await fetch("https://api.anthropic.com/v1/messages", {
                 method: "POST",
@@ -140,7 +142,7 @@ export const GEMINI_FALLBACKS = ["gemini-3.5-flash", "gemini-3.5-flash-lite", "g
 
 export async function geminiFetch(apiKey: string, model: string, body: any, fast = false): Promise<Response> {
     if (apiKey.trim().toLowerCase().startsWith("mistral:")) return mistralFetch(apiKey.trim().slice(8).trim(), body);
-    if (apiKey.trim().startsWith("sk-ant-")) return claudeFetch(apiKey.trim(), body);
+    if (apiKey.trim().startsWith("sk-ant-")) return claudeFetch(apiKey.trim(), body, model);
     const models = [model, ...GEMINI_FALLBACKS.filter((m) => m !== model)];
     let last: Response | undefined;
     let netErr = "";
@@ -172,6 +174,7 @@ export async function geminiFetch(apiKey: string, model: string, body: any, fast
 export async function geminiJson(o: GeminiJsonOptions): Promise<{ data: any; truncated: boolean }> {
     const parts: any[] = [{ text: o.prompt }];
     if (o.file) parts.push({ inline_data: { mime_type: o.file.mime, data: o.file.base64 } });
+    for (const f of o.files ?? []) parts.push({ inline_data: { mime_type: f.mime, data: f.base64 } });
 
     {
         const res = await geminiFetch(o.apiKey, o.model, {
