@@ -9,6 +9,7 @@ export interface GeminiJsonOptions {
     schema?: any;
     file?: { base64: string; mime: string };
     maxTokens?: number;
+    fast?: boolean; // key-pool mode: no long waits, report 429 at once so the next key can be used
 }
 
 // Tries the preferred model first, then falls back to others when Google says
@@ -137,13 +138,13 @@ async function mistralFetch(apiKey: string, body: any): Promise<Response> {
 // answer "high demand" (503) most often. Start with the stable ones, newest last.
 export const GEMINI_FALLBACKS = ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash"];
 
-export async function geminiFetch(apiKey: string, model: string, body: any): Promise<Response> {
+export async function geminiFetch(apiKey: string, model: string, body: any, fast = false): Promise<Response> {
     if (apiKey.trim().toLowerCase().startsWith("mistral:")) return mistralFetch(apiKey.trim().slice(8).trim(), body);
     if (apiKey.trim().startsWith("sk-ant-")) return claudeFetch(apiKey.trim(), body);
     const models = [model, ...GEMINI_FALLBACKS.filter((m) => m !== model)];
     let last: Response | undefined;
     let netErr = "";
-    for (let round = 0; round < 3; round++) {
+    for (let round = 0; round < (fast ? 1 : 3); round++) {
         for (const m of models) {
             // 3.x models "think" by default, which makes them very slow: turn it off
             const b = m.startsWith("gemini-3")
@@ -162,7 +163,7 @@ export async function geminiFetch(apiKey: string, model: string, body: any): Pro
             }
             if (![404, 429, 500, 503].includes(last.status)) return last;
         }
-        await new Promise((r) => setTimeout(r, 4000 * (round + 1)));
+        if (!fast) await new Promise((r) => setTimeout(r, 4000 * (round + 1)));
     }
     if (last) return last;
     throw new Error(`Could not reach Google (${netErr}). Check your internet, turn off VPN/ad-blocker, or the file may be too big (keep it under ~15MB).`);
@@ -181,7 +182,7 @@ export async function geminiJson(o: GeminiJsonOptions): Promise<{ data: any; tru
                     responseMimeType: "application/json",
                     ...(o.schema ? { responseSchema: o.schema } : {}),
                 },
-            });
+            }, !!o.fast);
         const json = await res.json();
         if (res.ok) {
             const cand = json?.candidates?.[0];
@@ -201,6 +202,6 @@ export async function geminiJson(o: GeminiJsonOptions): Promise<{ data: any; tru
             }
             throw new Error("The AI returned an unreadable answer. Try again.");
         }
-        throw new Error(json?.error?.message || `Gemini error ${res.status}`);
+        throw Object.assign(new Error(json?.error?.message || `Gemini error ${res.status}`), { status: res.status });
     }
 }
