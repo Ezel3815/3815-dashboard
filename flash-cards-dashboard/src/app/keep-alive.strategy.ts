@@ -13,7 +13,7 @@ import {
  *
  * To keep another page alive, add its route path here.
  */
-const KEEP_ALIVE_PATHS = new Set(["ai-cards", "ai-cards-edit", "restore-images"]);
+const KEEP_ALIVE_PATHS = new Set(["auto-import", "ai-cards", "ai-cards-edit", "restore-images"]);
 
 @Injectable({ providedIn: "root" })
 export class KeepAliveRouteReuseStrategy implements RouteReuseStrategy {
