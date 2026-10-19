@@ -22,7 +22,7 @@ interface Doctor { id: string; name: string; deckId: number | null; lectures: Le
 interface Missed { location: string; topic: string; detail: string }
 
 const MAX_BYTES = 18 * 1024 * 1024;
-const MAX_TITLE = 15; // the backend refuses deck names longer than this
+const MAX_TITLE = 25; // the backend refuses deck names longer than this
 const JOB_KEY = "auto_import_job";
 const uid = () => Math.random().toString(36).slice(2, 9);
 const plain = (h: string) => (h ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
