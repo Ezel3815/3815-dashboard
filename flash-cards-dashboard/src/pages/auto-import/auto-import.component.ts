@@ -601,4 +601,4 @@ Return ONLY a JSON array: [ { "question": "...", "answer": "..." } ]`,
         } catch (e: any) { this.banner = "Publish failed: " + String(e?.message || e); }
         this.publishing = false;
     }
-}
+} 
