@@ -22,7 +22,7 @@ interface Doctor { id: string; name: string; deckId: number | null; lectures: Le
 interface Missed { location: string; topic: string; detail: string }
 
 const MAX_BYTES = 18 * 1024 * 1024;
-const MAX_TITLE = 25; // the backend refuses deck names longer than this
+const MAX_TITLE = 15; // the backend refuses deck names longer than this
 const JOB_KEY = "auto_import_job";
 const uid = () => Math.random().toString(36).slice(2, 9);
 const plain = (h: string) => (h ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
@@ -366,7 +366,11 @@ export class AutoImportComponent implements OnDestroy {
         const t = title.trim();
         const match = (roots: any[]) => this.childrenOf(roots, parentId).find((n: any) => n.by_admin !== false && String(n.title).trim().toLowerCase() === t.toLowerCase());
         const hit = match(await this.hierarchy());
-        if (hit) { this.say(`Using existing folder "${t}"`); return hit.id; }
+        if (hit) {
+            // subject + doctor must be packages, chapters must be card decks: never reuse a deck of the wrong kind
+            if (hit.type && hit.type !== type) throw new Error(`"${t}" already exists here as a ${hit.type === "PACKAGE_DECK" ? "package (folder)" : "card deck"}, but it must be a ${type === "PACKAGE_DECK" ? "package (folder)" : "card deck"}. Rename or delete the old one, then press Resume.`);
+            this.say(`Using existing ${type === "PACKAGE_DECK" ? "package" : "deck"} "${t}"`); return hit.id;
+        }
         if (t.length > MAX_TITLE) throw new Error(`"${t}" is ${t.length} characters. Deck names can be at most ${MAX_TITLE}: shorten it and press Resume.`);
         const body: any = { title: t, type, order, visible: !this.hideNew, public: false };
         if (parentId != null) body.parent_id = parentId;
@@ -601,4 +605,4 @@ Return ONLY a JSON array: [ { "question": "...", "answer": "..." } ]`,
         } catch (e: any) { this.banner = "Publish failed: " + String(e?.message || e); }
         this.publishing = false;
     }
-} 
+}
