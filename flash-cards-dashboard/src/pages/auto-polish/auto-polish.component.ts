@@ -89,6 +89,12 @@ const BG_PATHS = [undefined, `https://cdn.jsdelivr.net/npm/@imgly/background-rem
                 <div class="bar">
                     <button (click)="selectByThreshold()">Tick only confidence ≥ {{ threshold }}</button>
                     <button (click)="tickAll(true)">Tick all</button><button (click)="tickAll(false)">Untick all</button>
+                    @if (applyTotal > 0) {
+                        <div class="applybox">
+                            <div class="track"><div class="fill" [class.fail]="applyBad > 0" [style.width.%]="applyPct()"></div></div>
+                            <span class="small"><b>{{ applyStep }}</b> · {{ applyDone }}/{{ applyTotal }} saved ({{ applyPct() }}%)@if (applyBad) { · <span style="color:#b91c1c">{{ applyBad }} failed</span> }@if (applying) { · keep this tab open }</span>
+                        </div>
+                    }
                     <button class="primary" (click)="applyAll()" [disabled]="running || applying || !tickedCount()">
                         {{ applying ? "Applying…" : "Apply selected (" + tickedCount() + ")" }}
                     </button>
@@ -163,6 +169,9 @@ const BG_PATHS = [undefined, `https://cdn.jsdelivr.net/npm/@imgly/background-rem
         }
     `,
     styles: [`
+        .applybox { flex: 1; min-width: 260px; display: flex; flex-direction: column; gap: 4px; }
+        .track { height: 10px; background: #e5e7eb; border-radius: 999px; overflow: hidden; }
+        .fill { height: 100%; background: #16a34a; transition: width .25s; } .fill.fail { background: #f59e0b; }
         :host { display: block; padding: 8px 40px 40px; }
         .panel { background: #fff; border: 1px solid var(--mk-border); border-radius: var(--mk-radius); padding: 12px 16px; margin-bottom: 14px; box-shadow: var(--mk-shadow); }
         .h { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; margin-bottom: 8px; }
@@ -197,7 +206,7 @@ export class AutoPolishComponent {
     done = new Set<number>();
     srcFile: File | null = null;
     optQuality = true; optDups = true; optImages = true; optBg = true; threshold = 85;
-    running = false; applying = false; banner = ""; progress = ""; log: string[] = [];
+    running = false; applying = false; applyTotal = 0; applyDone = 0; applyBad = 0; applyStep = ""; banner = ""; progress = ""; log: string[] = [];
     fixes: Fix[] = []; dups: Dup[] = []; rems: Rem[] = []; imgs: Img[] = []; noPicture: string[] = [];
     private src: { base64: string; mime: string } | null = null;
 
@@ -284,7 +293,7 @@ export class AutoPolishComponent {
         const node = { cardDecks: [...decks.values()] };
         this.lastTargets = ids;
         if (!node.cardDecks.length) return;
-        this.running = true; this.banner = ""; this.pool.stopped = false;
+        this.running = true; this.banner = ""; this.applyTotal = 0; this.pool.stopped = false;
         this.fixes = []; this.dups = []; this.rems = []; this.imgs = []; this.noPicture = [];
         try {
             if (this.srcFile && node.cardDecks.length === 1 && !this.src) this.src = await this.fileSrc(this.srcFile);
@@ -480,6 +489,7 @@ Return ONLY JSON: {"pick": 0, "confidence": 90, "reason": "..."}`,
     tickedCount() { return this.all().filter((x) => x.get()).length; }
 
     // ---------- apply ----------
+    applyPct() { return this.applyTotal ? Math.round((this.applyDone / this.applyTotal) * 100) : 0; }
     async applyAll() {
         // never delete a card that is also the "keeper" of another deletion, and skip fixes/pictures of deleted cards
         const delIds = new Set<number>([...this.dups.filter((d) => d.apply).map((d) => d.c.id), ...this.rems.filter((r) => r.apply).map((r) => r.c.id)]);
@@ -491,10 +501,15 @@ Return ONLY JSON: {"pick": 0, "confidence": 90, "reason": "..."}`,
         const fixes = this.fixes.filter((f) => f.apply && !delIds.has(f.c.id) && f.st !== "done");
         const imgs = this.imgs.filter((m) => m.apply && !delIds.has(m.c.id) && m.st !== "done");
         let ok = 0, bad = 0;
-        const mark = (st: St) => (st === "done" ? ok++ : bad++);
+        this.applyTotal = fixes.length + dupsToDo.length + remsToDo.length + imgs.length; this.applyDone = 0; this.applyBad = 0;
+        const mark = (st: St) => { st === "done" ? ok++ : bad++; this.applyDone = ok + bad; this.applyBad = bad; };
+        this.applyStep = "Fixing cards";
         for (const f of fixes) { await this.doFix(f); mark(f.st); }
+        this.applyStep = "Deleting cards";
         for (const x of [...dupsToDo, ...remsToDo]) { await this.doDelete(x); mark(x.st); }
+        this.applyStep = "Saving pictures";
         await this.runPool(imgs, 3, async (m) => { await this.doImage(m); mark(m.st); });
+        this.applyStep = bad ? "Finished with errors" : "Finished";
         this.applying = false;
         this.banner = `Applied: ${ok} done, ${bad} failed (red messages).`;
         if (!bad && this.lastTargets.length) { this.lastTargets.forEach((id) => this.done.add(id)); try { localStorage.setItem("auto_polish_done", JSON.stringify([...this.done])); } catch {} }
