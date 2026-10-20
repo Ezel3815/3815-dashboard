@@ -19,8 +19,29 @@ const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 15;
         <section class="panel">
             <div class="h"><b>Server pipeline</b>
                 <span class="small">Upload once, close the browser. The server creates the cards, the second AI polishes them, adds pictures and prepares a report.</span></div>
-            @if (keys.length === 0) { <div class="bad">The server has no AI keys. Add AI_KEYS in the Render environment variables.</div> }
-            @else { <div class="small">Server keys: {{ keysText() }}</div> }
+            @if (keys.length === 0) { <div class="bad">The server has no AI keys yet. Add them below.</div> }
+            @else { <div class="small">Server keys: {{ keysText() }}. If one fails the next one is used, until all are used up.</div> }
+        </section>
+
+        <section class="panel">
+            <div class="h"><b>AI keys</b><span class="small">Saved on the server. Add as many as you like.</span></div>
+            <div class="bar">
+                <label class="grow">Paste keys (one per line). Gemini as is, Mistral as mistral:KEY, Claude as sk-ant-…
+                    <textarea [(ngModel)]="newKeys" rows="3" style="width:100%" dir="ltr"></textarea></label>
+                <label>Use for
+                    <select [(ngModel)]="newRole" style="width:170px">
+                        <option value="any">Any job</option><option value="write">Creating cards</option>
+                        <option value="review">Reviewing cards</option><option value="pics">Pictures</option></select></label>
+                <button class="primary" (click)="addKeys()" [disabled]="!newKeys.trim()">Add keys</button>
+                <button (click)="reviveKeys()" [disabled]="!keys.length">Retry all keys</button>
+            </div>
+            @for (k of keys; track $index) {
+                <div class="row">
+                    <code>{{ k.label }}</code><span class="chip" [attr.data-s]="k.state === 'ready' ? 'done' : k.state === 'cooling' ? 'waiting' : 'error'">{{ k.state }}</span>
+                    <span class="small">{{ k.role }} · {{ k.ok }} ok @if (k.reason) { · {{ k.reason }} }</span>
+                    @if (k.id) { <button class="ghost" (click)="removeKey(k)">Remove</button> } @else { <span class="small">(from Render settings)</span> }
+                </div>
+            }
         </section>
 
         <section class="panel">
@@ -176,7 +197,7 @@ export class PipelineComponent implements OnDestroy {
     colorize = true; mainColor = "#009688"; hiColor = "#673ab7"; polishWithFile = true; cutout = true; hideNew = false;
     sending = false; sendMsg = ""; error = "";
     keys: any[] = []; jobs: any[] = []; open: Record<number, boolean> = {}; logs: Record<number, string[]> = {};
-    report: any = null;
+    report: any = null; newKeys = ""; newRole = "any";
     private timer: any; private seen = new Map<number, string>();
 
     constructor(private auth: AuthService) {
@@ -185,7 +206,7 @@ export class PipelineComponent implements OnDestroy {
         fetch(`${ENV.BASE_URL}/decks/hierarchy`, { headers: this.h() }).then((r) => r.json()).then((j) => {
             this.roots = j ?? []; this.years = this.roots.filter((r) => r.by_admin !== false).map((r) => ({ id: r.id, title: r.title }));
         }).catch(() => {});
-        this.get("/pipeline/keys").then((k) => (this.keys = k)).catch(() => {});
+        this.loadKeys();
         this.refresh(); this.timer = setInterval(() => this.refresh(), 6000);
     }
     ngOnDestroy() { clearInterval(this.timer); }
@@ -196,6 +217,14 @@ export class PipelineComponent implements OnDestroy {
         const r = await fetch(ENV.BASE_URL + path, { method: "POST", headers: this.h(), body: body ? JSON.stringify(body) : undefined });
         if (!r.ok) throw new Error(`${path} ${r.status}`); return r.json();
     }
+    private loadKeys() { this.get("/pipeline/keys").then((k) => (this.keys = k)).catch(() => {}); }
+    async addKeys() {
+        try { const r = await this.post("/pipeline/keys", { text: this.newKeys, role: this.newRole }); this.newKeys = ""; this.error = r.added ? "" : "Those keys were already saved."; }
+        catch (e: any) { this.error = String(e?.message || e); }
+        this.loadKeys();
+    }
+    async removeKey(k: any) { await fetch(`${ENV.BASE_URL}/pipeline/keys/${k.id}`, { method: "DELETE", headers: this.h() }); this.loadKeys(); }
+    async reviveKeys() { try { await this.post("/pipeline/keys/revive"); } catch {} this.loadKeys(); this.refresh(); }
     mb(n: number) { return (n / 1048576).toFixed(1); }
     keysText() { const c = (st: string) => this.keys.filter((k) => k.state === st).length; return `${c("ready")} ready · ${c("cooling")} cooling · ${c("dead")} invalid`; }
     subjectOptions() { return (this.roots.find((r) => r.id === this.yearId)?.children ?? []).filter((c: any) => c.by_admin !== false).map((c: any) => c.title); }
@@ -248,6 +277,7 @@ export class PipelineComponent implements OnDestroy {
 
     async refresh() {
         try {
+            this.loadKeys();
             const jobs = await this.get("/pipeline/jobs");
             for (const j of jobs) {
                 const prev = this.seen.get(j.id);
