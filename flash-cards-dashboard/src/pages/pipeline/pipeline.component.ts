@@ -5,7 +5,7 @@ import { ENV } from "../../environments/environment";
 import { AuthService } from "../../services/http-services/auth.service";
 
 interface Lec { id: string; name: string; file: File | null }
-interface Doc { id: string; name: string; names: string; lectures: Lec[] }
+interface Doc { id: string; name: string; names: string; lectures: Lec[]; styleText: string; styleFile: File | null }
 const uid = () => Math.random().toString(36).slice(2, 9);
 const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 15;
 
@@ -70,6 +70,13 @@ const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 15;
                             <label>Choose ALL the PDFs at once (matched in order)
                                 <input type="file" multiple accept="application/pdf,image/*" (change)="assignMany(d, $event)" /></label>
                         }
+                    </div>
+                    <div class="bar">
+                        <label class="grow">Previous questions of this doctor (optional: the AI learns how he asks)
+                            <textarea [(ngModel)]="d.styleText" rows="3" dir="auto" style="width:100%" placeholder="Paste old exam questions here…"></textarea></label>
+                        <label>…or a file of previous questions
+                            <input type="file" accept="application/pdf,image/*" (change)="styleOne(d, $event)" /></label>
+                        @if (d.styleFile) { <span class="small">{{ d.styleFile.name }} <a (click)="d.styleFile = null" style="cursor:pointer">✕</a></span> }
                     </div>
                     @for (l of d.lectures; track l.id) {
                         <div class="row">
@@ -149,6 +156,11 @@ const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 15;
                         <div><b>{{ report.totals.attention }}</b>need you</div>
                     </div>
                     <div class="small">Finished {{ report.finishedAt | date: 'medium' }} · applied from confidence {{ report.settings.threshold }}, deleted from {{ report.settings.deleteThreshold }}</div>
+                    @if (report.styles?.length) {
+                        <details class="lec"><summary><b>Exam style learned from previous questions</b></summary>
+                            @for (x of report.styles; track $index) { <h4 dir="auto">{{ x.doctor }}</h4><div class="small" dir="auto" style="white-space:pre-wrap">{{ x.guide }}</div> }
+                        </details>
+                    }
                     @for (l of report.lectures; track $index) {
                         <details class="lec" [open]="l.error || l.lowConf?.length">
                             <summary><b dir="auto">{{ l.doctor }} › {{ l.name }}</b> — {{ l.status }} · {{ l.cards }} cards · {{ l.fixes?.length || 0 }} fixed · {{ l.deleted?.length || 0 }} deleted · {{ l.pictures?.length || 0 }} pictures · {{ l.lowConf?.length || 0 }} for you</summary>
@@ -235,12 +247,13 @@ export class PipelineComponent implements OnDestroy {
 
     rmDoctor(d: Doc) { this.doctors = this.doctors.filter((x) => x !== d); }
     rmLecture(d: Doc, l: Lec) { d.lectures = d.lectures.filter((x) => x !== l); }
-    addDoctor() { this.doctors.push({ id: uid(), name: "", names: "", lectures: [] }); }
+    addDoctor() { this.doctors.push({ id: uid(), name: "", names: "", lectures: [], styleText: "", styleFile: null }); }
     addLectures(d: Doc) {
         for (const n of d.names.split("\n").map((x) => x.trim()).filter(Boolean)) if (!d.lectures.some((l) => l.name.toLowerCase() === n.toLowerCase())) d.lectures.push({ id: uid(), name: n, file: null });
         d.names = "";
     }
     private ok(f: File) { return f.size <= MAX_BYTES && (f.type === "application/pdf" || f.type.startsWith("image/")); }
+    styleOne(d: Doc, e: Event) { const i = e.target as HTMLInputElement; const f = i.files?.[0]; if (f && this.ok(f)) d.styleFile = f; else if (f) this.error = `${f.name}: only PDF/image, max 18 MB`; i.value = ""; }
     one(l: Lec, e: Event) { const i = e.target as HTMLInputElement; const f = i.files?.[0]; if (f && this.ok(f)) l.file = f; else if (f) this.error = `${f.name}: only PDF/image, max 18 MB`; i.value = ""; }
     assignMany(d: Doc, e: Event) {
         const i = e.target as HTMLInputElement;
@@ -263,7 +276,7 @@ export class PipelineComponent implements OnDestroy {
             const { id } = await this.post("/pipeline/jobs", {
                 title: this.subject.trim(),
                 config: { subject: this.subject.trim(), yearId: this.yearId, instructions: this.instructions, cardCount: this.cardCount, passes: this.passes, colorize: this.colorize, mainColor: this.mainColor, hiColor: this.hiColor, hideNew: this.hideNew, threshold: this.threshold, deleteThreshold: this.deleteThreshold, polishWithFile: this.polishWithFile, cutout: this.cutout },
-                doctors: this.doctors.map((d) => ({ id: d.id, name: d.name, lectures: d.lectures.map((l) => ({ id: l.id, name: l.name, fileName: l.file!.name, size: l.file!.size })) })),
+                doctors: this.doctors.map((d) => ({ id: d.id, name: d.name, styleText: d.styleText, lectures: d.lectures.map((l) => ({ id: l.id, name: l.name, fileName: l.file!.name, size: l.file!.size })) })),
             });
             const all = this.doctors.flatMap((d) => d.lectures); let n = 0;
             for (const l of all) {
@@ -271,6 +284,12 @@ export class PipelineComponent implements OnDestroy {
                 const fd = new FormData(); fd.append("file", l.file!, l.file!.name);
                 const r = await fetch(`${ENV.BASE_URL}/pipeline/jobs/${id}/files/${l.id}`, { method: "POST", headers: this.h(false), body: fd });
                 if (!r.ok) throw new Error(`Upload of "${l.name}" failed (${r.status}). The job #${id} was not started.`);
+            }
+            for (const d of this.doctors.filter((x) => x.styleFile)) {
+                this.sendMsg = `Uploading previous questions of ${d.name}`;
+                const fd = new FormData(); fd.append("file", d.styleFile!, d.styleFile!.name);
+                const r = await fetch(`${ENV.BASE_URL}/pipeline/jobs/${id}/files/style_${d.id}`, { method: "POST", headers: this.h(false), body: fd });
+                if (!r.ok) throw new Error(`Upload of the previous questions of "${d.name}" failed (${r.status}). The job #${id} was not started.`);
             }
             await this.post(`/pipeline/jobs/${id}/start`, this.runAt ? { runAt: new Date(this.runAt).getTime() } : undefined);
             this.runAt = ""; this.doctors = []; this.subject = "";
