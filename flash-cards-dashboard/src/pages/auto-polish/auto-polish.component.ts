@@ -37,7 +37,7 @@ const BG_PATHS = [undefined, `https://cdn.jsdelivr.net/npm/@imgly/background-rem
 
         <section class="panel">
             <div class="h"><b>2 · What to polish</b>
-                <span class="small">Pick a year, subject, doctor or one lecture. Every lecture deck inside it is checked.</span></div>
+                <span class="small">Pick a year, subject, doctor or lecture, then press “+ Add” to build a list. Every lecture deck inside each item is checked.</span></div>
             <div class="bar">
                 <label>Search
                     <input [(ngModel)]="search" placeholder="type to filter…" dir="auto" style="width:180px" />
@@ -50,11 +50,18 @@ const BG_PATHS = [undefined, `https://cdn.jsdelivr.net/npm/@imgly/background-rem
                         }
                     </select>
                 </label>
+                <button (click)="addPick()" [disabled]="running || !nodeId">+ Add to list</button>
                 <button class="ghost" (click)="loadTree()" [disabled]="running">Refresh list</button>
-                <label>Lecture PDF (optional, only when one lecture deck is chosen: the AI can then check facts against it)
+                <label>Lecture PDF (optional, only when a single lecture deck is chosen: the AI can then check facts against it)
                     <input type="file" accept="application/pdf,image/*" (change)="onFile($event)" [disabled]="running" />
                 </label>
             </div>
+            @if (picks.length) {
+                <div class="bar">
+                    @for (id of picks; track id) { <span class="chip" dir="auto">{{ pathOf(id) }} <a (click)="removePick(id)" style="cursor:pointer">✕</a></span> }
+                    <button class="ghost" (click)="picks = []" [disabled]="running">Clear list</button>
+                </div>
+            }
             <div class="bar colors">
                 <label class="check"><input type="checkbox" [(ngModel)]="optQuality" /> Review card quality (fix / remove)</label>
                 <label class="check"><input type="checkbox" [(ngModel)]="optDups" /> Find duplicates</label>
@@ -67,7 +74,7 @@ const BG_PATHS = [undefined, `https://cdn.jsdelivr.net/npm/@imgly/background-rem
         </section>
 
         <section class="panel run">
-            <button class="primary" (click)="analyze()" [disabled]="running || !nodeId || !pool.keys.length">{{ running ? "Working…" : "Analyze" }}</button>
+            <button class="primary" (click)="analyze()" [disabled]="running || (!nodeId && !picks.length) || !pool.keys.length">{{ running ? "Working…" : "Analyze" }}</button>
             @if (running) { <button (click)="pause()">Pause</button><mat-spinner diameter="22"></mat-spinner> }
             <span class="small">{{ progress }}</span>
             @if (banner) { <span class="warn">{{ banner }}</span> }
@@ -186,7 +193,7 @@ export class AutoPolishComponent {
     readonly JUDGE = "gemini-3.8-flash"; // judge model: a different, newer model than the writer; falls back by itself if busy
     readonly CLAUDE = "claude-sonnet-5-5";
     pool = KeyPool.shared();
-    nodes: Node[] = []; nodeId: number | null = null; search = "";
+    nodes: Node[] = []; nodeId: number | null = null; search = ""; picks: number[] = []; private lastTargets: number[] = [];
     done = new Set<number>();
     srcFile: File | null = null;
     optQuality = true; optDups = true; optImages = true; optBg = true; threshold = 85;
@@ -204,6 +211,9 @@ export class AutoPolishComponent {
     private say(m: string) { this.log = [`${new Date().toLocaleTimeString()}  ${m}`, ...this.log].slice(0, 300); }
     private headers() { return { "Content-Type": "application/json", Authorization: `${this.auth.getToken()}` }; }
     plainText = plain;
+    pathOf(id: number) { return this.nodes.find((n) => n.id === id)?.path ?? String(id); }
+    addPick() { if (this.nodeId != null && !this.picks.includes(this.nodeId)) this.picks = [...this.picks, this.nodeId]; }
+    removePick(id: number) { this.picks = this.picks.filter((x) => x !== id); }
     filtered() { const q = this.search.trim().toLowerCase(); return this.nodes.filter((n) => n.id === this.nodeId || !q || n.path.toLowerCase().includes(q)); }
     async loadTree() {
         const res = await fetch(`${ENV.BASE_URL}/decks/hierarchy`, { headers: this.headers() });
@@ -268,8 +278,12 @@ export class AutoPolishComponent {
 
     // ---------- analysis ----------
     async analyze() {
-        const node = this.nodes.find((n) => n.id === this.nodeId);
-        if (!node) return;
+        const ids = this.picks.length ? this.picks : this.nodeId != null ? [this.nodeId] : [];
+        const decks = new Map<number, { id: number; title: string }>();
+        for (const id of ids) for (const d of this.nodes.find((n) => n.id === id)?.cardDecks ?? []) decks.set(d.id, d);
+        const node = { cardDecks: [...decks.values()] };
+        this.lastTargets = ids;
+        if (!node.cardDecks.length) return;
         this.running = true; this.banner = ""; this.pool.stopped = false;
         this.fixes = []; this.dups = []; this.rems = []; this.imgs = []; this.noPicture = [];
         try {
@@ -483,7 +497,7 @@ Return ONLY JSON: {"pick": 0, "confidence": 90, "reason": "..."}`,
         await this.runPool(imgs, 3, async (m) => { await this.doImage(m); mark(m.st); });
         this.applying = false;
         this.banner = `Applied: ${ok} done, ${bad} failed (red messages).`;
-        if (!bad && this.nodeId != null) { this.done.add(this.nodeId); try { localStorage.setItem("auto_polish_done", JSON.stringify([...this.done])); } catch {} }
+        if (!bad && this.lastTargets.length) { this.lastTargets.forEach((id) => this.done.add(id)); try { localStorage.setItem("auto_polish_done", JSON.stringify([...this.done])); } catch {} }
         this.fixes = this.fixes.filter((x) => x.st !== "done"); this.dups = this.dups.filter((x) => x.st !== "done");
         this.rems = this.rems.filter((x) => x.st !== "done"); this.imgs = this.imgs.filter((x) => x.st !== "done");
     }
