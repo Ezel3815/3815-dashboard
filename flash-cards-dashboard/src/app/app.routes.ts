@@ -18,12 +18,18 @@ import { AiCardImportComponent } from "../pages/ai-card-import/ai-card-import.co
 import { AiCardEditComponent } from "../pages/ai-card-edit/ai-card-edit.component";
 import { AutoImportComponent } from "../pages/auto-import/auto-import.component";
 import { AutoPolishComponent } from "../pages/auto-polish/auto-polish.component";
+import { PipelineComponent } from "../pages/pipeline/pipeline.component";
 import { SubjectsComponent } from "../pages/subjects/subjects.component";
 
 export const routes: Routes = [
     {
         path: "restore-images",
         component: RestoreImagesComponent,
+        canActivate: [AuthGuard],
+    },
+    {
+        path: "pipeline",
+        component: PipelineComponent,
         canActivate: [AuthGuard],
     },
     {
