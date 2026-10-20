@@ -1,0 +1,265 @@
+import { Component, OnDestroy } from "@angular/core";
+import { CommonModule } from "@angular/common";
+import { FormsModule } from "@angular/forms";
+import { ENV } from "../../environments/environment";
+import { AuthService } from "../../services/http-services/auth.service";
+
+interface Lec { id: string; name: string; file: File | null }
+interface Doc { id: string; name: string; names: string; lectures: Lec[] }
+const uid = () => Math.random().toString(36).slice(2, 9);
+const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 15;
+
+// One workflow, runs ON THE SERVER: create cards -> AI polish (review, fix, duplicates) -> pictures -> report.
+// This page only sends the files + settings, then shows progress and the final report.
+@Component({
+    selector: "app-pipeline",
+    standalone: true,
+    imports: [CommonModule, FormsModule],
+    template: `
+        <section class="panel">
+            <div class="h"><b>Server pipeline</b>
+                <span class="small">Upload once, close the browser. The server creates the cards, the second AI polishes them, adds pictures and prepares a report.</span></div>
+            @if (keys.length === 0) { <div class="bad">The server has no AI keys. Add AI_KEYS in the Render environment variables.</div> }
+            @else { <div class="small">Server keys: {{ keysText() }}</div> }
+        </section>
+
+        <section class="panel">
+            <div class="bar">
+                <label>Year
+                    <select [(ngModel)]="yearId" style="min-width:200px" dir="auto">
+                        <option [ngValue]="null">Choose the year…</option>
+                        @for (y of years; track y.id) { <option [ngValue]="y.id">{{ y.title }}</option> }
+                    </select></label>
+                <label>Subject (max {{ MAX_TITLE }} characters)
+                    <input [(ngModel)]="subject" dir="auto" list="subj" style="width:240px" />
+                    <datalist id="subj">@for (t of subjectOptions(); track t) { <option [value]="t"></option> }</datalist></label>
+                <button (click)="addDoctor()">+ Add doctor</button>
+            </div>
+            @for (d of doctors; track d.id) {
+                <div class="doc">
+                    <div class="bar">
+                        <label>Doctor name <input [(ngModel)]="d.name" dir="auto" style="width:220px" /></label>
+                        <button class="ghost" (click)="rmDoctor(d)">Remove doctor</button>
+                    </div>
+                    <div class="bar">
+                        <label class="grow">Lecture names (one per line, in order)
+                            <textarea [(ngModel)]="d.names" rows="3" dir="auto" style="width:100%"></textarea></label>
+                        <button (click)="addLectures(d)" [disabled]="!d.names.trim()">Add these lectures</button>
+                        @if (d.lectures.length) {
+                            <label>Choose ALL the PDFs at once (matched in order)
+                                <input type="file" multiple accept="application/pdf,image/*" (change)="assignMany(d, $event)" /></label>
+                        }
+                    </div>
+                    @for (l of d.lectures; track l.id) {
+                        <div class="row">
+                            <input [(ngModel)]="l.name" dir="auto" style="width:240px" />
+                            <span class="small">{{ l.file ? l.file.name + " · " + mb(l.file.size) + " MB" : "no file yet" }}</span>
+                            @if (!l.file) { <input type="file" accept="application/pdf,image/*" (change)="one(l, $event)" /> }
+                            <button class="ghost" (click)="rmLecture(d, l)">✕</button>
+                        </div>
+                    }
+                </div>
+            }
+        </section>
+
+        <section class="panel">
+            <div class="bar">
+                <label class="grow">Instructions for the AI (optional)
+                    <textarea [(ngModel)]="instructions" rows="3" dir="auto" style="width:100%"></textarea></label>
+                <label>Cards per lecture <input type="number" min="1" max="400" [(ngModel)]="cardCount" placeholder="Auto" style="width:90px" /></label>
+                <label>Completeness passes
+                    <select [(ngModel)]="passes" style="width:70px"><option [ngValue]="0">0</option><option [ngValue]="1">1</option><option [ngValue]="2">2</option></select></label>
+                <label>Auto-apply fixes / pictures from confidence <input type="number" min="50" max="100" [(ngModel)]="threshold" style="width:80px" /></label>
+                <label>Auto-delete only from confidence <input type="number" min="70" max="100" [(ngModel)]="deleteThreshold" style="width:80px" /></label>
+            </div>
+            <div class="bar">
+                <label class="check"><input type="checkbox" [(ngModel)]="colorize" /> AI colours the answers</label>
+                <input type="color" [(ngModel)]="mainColor" [disabled]="!colorize" style="width:52px;height:34px;padding:0" />
+                <input type="color" [(ngModel)]="hiColor" [disabled]="!colorize" style="width:52px;height:34px;padding:0" />
+                <label class="check"><input type="checkbox" [(ngModel)]="polishWithFile" /> Reviewer checks cards against the lecture file</label>
+                <label class="check"><input type="checkbox" [(ngModel)]="cutout" /> Remove plain white picture backgrounds</label>
+                <label class="check"><input type="checkbox" [(ngModel)]="hideNew" /> Hide new folders until everything is finished</label>
+            </div>
+            <div class="bar">
+                <button class="primary" (click)="submit()" [disabled]="sending || !canStart()">{{ sending ? sendMsg : "Send to the server and start" }}</button>
+                @if (error) { <span class="bad">{{ error }}</span> }
+            </div>
+        </section>
+
+        <section class="panel">
+            <div class="h"><b>Jobs</b><button class="ghost" (click)="refresh()">Refresh</button></div>
+            @for (j of jobs; track j.id) {
+                <div class="job">
+                    <div class="bar">
+                        <b dir="auto">#{{ j.id }} · {{ j.title }}</b>
+                        <span class="chip" [attr.data-s]="j.status">{{ j.status }}</span>
+                        <span class="small">{{ j.done }}/{{ j.total }} lectures · {{ j.cards }} cards</span>
+                        <span class="grow"></span>
+                        @if (j.status === "running" || j.status === "queued") { <button (click)="act(j, 'pause')">Pause</button> }
+                        @if (["paused", "waiting", "error", "done"].includes(j.status) && j.done < j.total) { <button (click)="act(j, 'start')">Resume</button> }
+                        @if (j.status === "done" || j.status === "error") { <button class="primary" (click)="openReport(j)">Open report</button> }
+                        <button class="ghost" (click)="open[j.id] = !open[j.id]">{{ open[j.id] ? "Hide" : "Details" }}</button>
+                        <button class="ghost" (click)="del(j)">Delete</button>
+                    </div>
+                    @if (j.message) { <div class="small" [class.bad]="j.status === 'error'">{{ j.message }}</div> }
+                    @if (open[j.id]) {
+                        @for (l of j.lectures; track l.id) { <div class="small">{{ l.name }} — {{ l.status }} {{ l.progress }} {{ l.msg }} ({{ l.cards }} cards)</div> }
+                        @if (logs[j.id]?.length) { <details open class="log"><summary>Activity</summary>@for (x of logs[j.id]; track $index) { <div>{{ x }}</div> }</details> }
+                    }
+                </div>
+            } @empty { <div class="small">No jobs yet.</div> }
+        </section>
+
+        @if (report) {
+            <div class="overlay" (click)="report = null">
+                <div class="win" (click)="$event.stopPropagation()">
+                    <div class="bar"><b>Report · {{ report.title }}</b><span class="grow"></span>
+                        <button (click)="print()">Print / save PDF</button><button class="ghost" (click)="report = null">Close</button></div>
+                    <div class="stats">
+                        <div><b>{{ report.totals.lecturesDone }}/{{ report.totals.lectures }}</b>lectures</div>
+                        <div><b>{{ report.totals.cards }}</b>cards now</div>
+                        <div><b>{{ report.totals.fixed }}</b>fixed</div>
+                        <div><b>{{ report.totals.deleted }}</b>deleted</div>
+                        <div><b>{{ report.totals.pictures }}</b>pictures</div>
+                        <div><b>{{ report.totals.attention }}</b>need you</div>
+                    </div>
+                    <div class="small">Finished {{ report.finishedAt | date: 'medium' }} · applied from confidence {{ report.settings.threshold }}, deleted from {{ report.settings.deleteThreshold }}</div>
+                    @for (l of report.lectures; track $index) {
+                        <details class="lec" [open]="l.error || l.lowConf?.length">
+                            <summary><b dir="auto">{{ l.doctor }} › {{ l.name }}</b> — {{ l.status }} · {{ l.cards }} cards · {{ l.fixes?.length || 0 }} fixed · {{ l.deleted?.length || 0 }} deleted · {{ l.pictures?.length || 0 }} pictures · {{ l.lowConf?.length || 0 }} for you</summary>
+                            @if (l.error) { <div class="bad">{{ l.error }}</div> }
+                            @if (l.fixes?.length) { <h4>Fixed</h4>
+                                @for (x of l.fixes; track x.id) { <div class="item" dir="auto"><s>{{ x.q }} → {{ x.a }}</s><br>{{ x.newQ }} → {{ x.newA }}<br><span class="small">{{ x.reason }} ({{ x.conf }}%)</span></div> } }
+                            @if (l.deleted?.length) { <h4>Deleted (text kept here)</h4>
+                                @for (x of l.deleted; track x.id) { <div class="item" dir="auto">{{ x.q }} → {{ x.a }}<br><span class="small">{{ x.kind }}: {{ x.reason }} ({{ x.conf }}%) @if (x.keptInstead) { · kept: {{ x.keptInstead.q }} }</span></div> } }
+                            @if (l.pictures?.length) { <h4>Pictures added (sources)</h4>
+                                @for (x of l.pictures; track x.id) { <div class="item" dir="auto">{{ x.q }}<br><span class="small">{{ x.title }} · {{ x.lic }} · <a [href]="x.src" target="_blank">source</a></span></div> } }
+                            @if (l.lowConf?.length) { <h4>Needs your attention (not applied)</h4>
+                                @for (x of l.lowConf; track $index) { <div class="item warn" dir="auto"><b>{{ x.kind }}</b> · {{ x.q }}<br>@if (x.newQ) { → {{ x.newQ }} → {{ x.newA }}<br> }<span class="small">{{ x.reason }} ({{ x.conf }}%)</span></div> } }
+                            @if (l.noPicture?.length) { <h4>Wanted a picture, none good enough</h4>
+                                @for (x of l.noPicture; track $index) { <div class="small" dir="auto">{{ x }}</div> } }
+                        </details>
+                    }
+                </div>
+            </div>
+        }
+    `,
+    styles: [`
+        :host { display: block; padding: 8px 40px 40px; }
+        .panel { background: #fff; border: 1px solid var(--mk-border); border-radius: var(--mk-radius); padding: 12px 16px; margin-bottom: 14px; box-shadow: var(--mk-shadow); }
+        .h { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; margin-bottom: 8px; }
+        .bar { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 10px; }
+        .bar label { display: flex; flex-direction: column; font-size: 12px; gap: 2px; }
+        .grow { flex: 1; min-width: 200px; } .check { flex-direction: row !important; align-items: center; gap: 6px; font-size: 13px !important; }
+        .small { font-size: 12px; color: var(--mk-text-soft); } .bad { color: #b91c1c; font-size: 13px; }
+        .doc { border: 1px dashed #cbd5e1; border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; }
+        .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 3px 0; }
+        .job { border-top: 1px solid var(--mk-border); padding-top: 8px; margin-top: 8px; }
+        .chip { font-size: 11px; padding: 1px 8px; border-radius: 999px; background: #e5e7eb; }
+        .chip[data-s=done] { background: #bbf7d0; } .chip[data-s=running] { background: #fde68a; } .chip[data-s=error] { background: #fecaca; } .chip[data-s=waiting] { background: #fed7aa; }
+        .log { font-size: 12px; max-height: 200px; overflow: auto; }
+        button { cursor: pointer; padding: 6px 10px; } button.ghost { background: transparent; border: 1px solid var(--mk-border); border-radius: 8px; }
+        .primary { background: var(--mk-accent); color: #fff; border: 0; border-radius: 8px; } .primary:disabled { opacity: .5; cursor: default; }
+        .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 50; display: flex; justify-content: center; align-items: flex-start; overflow: auto; padding: 30px 12px; }
+        .win { background: #fff; border-radius: 14px; padding: 16px 20px; width: min(980px, 100%); }
+        .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin: 8px 0; }
+        .stats div { background: #f1f5f9; border-radius: 10px; padding: 8px; text-align: center; font-size: 12px; } .stats b { display: block; font-size: 22px; }
+        .lec { border: 1px solid var(--mk-border); border-radius: 10px; padding: 8px 12px; margin-top: 8px; } .lec h4 { margin: 10px 0 4px; }
+        .item { font-size: 13px; padding: 4px 0; border-bottom: 1px solid #f1f5f9; } .item.warn { background: #fffbeb; }
+    `],
+})
+export class PipelineComponent implements OnDestroy {
+    readonly MAX_TITLE = MAX_TITLE;
+    years: { id: number; title: string }[] = []; private roots: any[] = [];
+    yearId: number | null = null; subject = ""; doctors: Doc[] = [];
+    instructions = ""; cardCount: number | null = null; passes = 1; threshold = 85; deleteThreshold = 92;
+    colorize = true; mainColor = "#009688"; hiColor = "#673ab7"; polishWithFile = true; cutout = true; hideNew = false;
+    sending = false; sendMsg = ""; error = "";
+    keys: any[] = []; jobs: any[] = []; open: Record<number, boolean> = {}; logs: Record<number, string[]> = {};
+    report: any = null;
+    private timer: any; private seen = new Map<number, string>();
+
+    constructor(private auth: AuthService) {
+        const s = JSON.parse(localStorage.getItem("pipeline_settings") || "null");
+        if (s) Object.assign(this, s);
+        fetch(`${ENV.BASE_URL}/decks/hierarchy`, { headers: this.h() }).then((r) => r.json()).then((j) => {
+            this.roots = j ?? []; this.years = this.roots.filter((r) => r.by_admin !== false).map((r) => ({ id: r.id, title: r.title }));
+        }).catch(() => {});
+        this.get("/pipeline/keys").then((k) => (this.keys = k)).catch(() => {});
+        this.refresh(); this.timer = setInterval(() => this.refresh(), 6000);
+    }
+    ngOnDestroy() { clearInterval(this.timer); }
+
+    private h(json = true): any { return { ...(json ? { "Content-Type": "application/json" } : {}), Authorization: `${this.auth.getToken()}` }; }
+    private async get(path: string) { const r = await fetch(ENV.BASE_URL + path, { headers: this.h() }); if (!r.ok) throw new Error(path + " " + r.status); return r.json(); }
+    private async post(path: string, body?: any) {
+        const r = await fetch(ENV.BASE_URL + path, { method: "POST", headers: this.h(), body: body ? JSON.stringify(body) : undefined });
+        if (!r.ok) throw new Error(`${path} ${r.status}`); return r.json();
+    }
+    mb(n: number) { return (n / 1048576).toFixed(1); }
+    keysText() { const c = (st: string) => this.keys.filter((k) => k.state === st).length; return `${c("ready")} ready · ${c("cooling")} cooling · ${c("dead")} invalid`; }
+    subjectOptions() { return (this.roots.find((r) => r.id === this.yearId)?.children ?? []).filter((c: any) => c.by_admin !== false).map((c: any) => c.title); }
+
+    rmDoctor(d: Doc) { this.doctors = this.doctors.filter((x) => x !== d); }
+    rmLecture(d: Doc, l: Lec) { d.lectures = d.lectures.filter((x) => x !== l); }
+    addDoctor() { this.doctors.push({ id: uid(), name: "", names: "", lectures: [] }); }
+    addLectures(d: Doc) {
+        for (const n of d.names.split("\n").map((x) => x.trim()).filter(Boolean)) if (!d.lectures.some((l) => l.name.toLowerCase() === n.toLowerCase())) d.lectures.push({ id: uid(), name: n, file: null });
+        d.names = "";
+    }
+    private ok(f: File) { return f.size <= MAX_BYTES && (f.type === "application/pdf" || f.type.startsWith("image/")); }
+    one(l: Lec, e: Event) { const i = e.target as HTMLInputElement; const f = i.files?.[0]; if (f && this.ok(f)) l.file = f; else if (f) this.error = `${f.name}: only PDF/image, max 18 MB`; i.value = ""; }
+    assignMany(d: Doc, e: Event) {
+        const i = e.target as HTMLInputElement;
+        const files = Array.from(i.files ?? []).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+        const empty = d.lectures.filter((l) => !l.file);
+        files.slice(0, empty.length).forEach((f, k) => { if (this.ok(f)) empty[k].file = f; else this.error = `${f.name}: only PDF/image, max 18 MB`; });
+        i.value = "";
+    }
+    canStart() {
+        const ls = this.doctors.flatMap((d) => d.lectures);
+        return this.yearId != null && !!this.subject.trim() && this.subject.trim().length <= MAX_TITLE && ls.length > 0 && ls.every((l) => l.file && l.name.trim().length <= MAX_TITLE)
+            && this.doctors.every((d) => d.name.trim() && d.name.trim().length <= MAX_TITLE);
+    }
+
+    async submit() {
+        this.error = ""; this.sending = true;
+        try {
+            localStorage.setItem("pipeline_settings", JSON.stringify({ instructions: this.instructions, cardCount: this.cardCount, passes: this.passes, threshold: this.threshold, deleteThreshold: this.deleteThreshold, colorize: this.colorize, mainColor: this.mainColor, hiColor: this.hiColor, polishWithFile: this.polishWithFile, cutout: this.cutout, hideNew: this.hideNew }));
+            this.sendMsg = "Creating the job…";
+            const { id } = await this.post("/pipeline/jobs", {
+                title: this.subject.trim(),
+                config: { subject: this.subject.trim(), yearId: this.yearId, instructions: this.instructions, cardCount: this.cardCount, passes: this.passes, colorize: this.colorize, mainColor: this.mainColor, hiColor: this.hiColor, hideNew: this.hideNew, threshold: this.threshold, deleteThreshold: this.deleteThreshold, polishWithFile: this.polishWithFile, cutout: this.cutout },
+                doctors: this.doctors.map((d) => ({ id: d.id, name: d.name, lectures: d.lectures.map((l) => ({ id: l.id, name: l.name, fileName: l.file!.name, size: l.file!.size })) })),
+            });
+            const all = this.doctors.flatMap((d) => d.lectures); let n = 0;
+            for (const l of all) {
+                this.sendMsg = `Uploading ${++n}/${all.length}: ${l.name}`;
+                const fd = new FormData(); fd.append("file", l.file!, l.file!.name);
+                const r = await fetch(`${ENV.BASE_URL}/pipeline/jobs/${id}/files/${l.id}`, { method: "POST", headers: this.h(false), body: fd });
+                if (!r.ok) throw new Error(`Upload of "${l.name}" failed (${r.status}). The job #${id} was not started.`);
+            }
+            await this.post(`/pipeline/jobs/${id}/start`);
+            this.doctors = []; this.subject = "";
+            this.refresh();
+        } catch (e: any) { this.error = String(e?.message || e); }
+        this.sending = false;
+    }
+
+    async refresh() {
+        try {
+            const jobs = await this.get("/pipeline/jobs");
+            for (const j of jobs) {
+                const prev = this.seen.get(j.id);
+                if (prev && prev !== j.status && j.status === "done") { this.openReport(j); document.title = "✅ Pipeline finished"; try { new Notification("Pipeline finished", { body: j.title }); } catch {} }
+                this.seen.set(j.id, j.status);
+                if (this.open[j.id]) this.get("/pipeline/jobs/" + j.id).then((d) => (this.logs[j.id] = d.log ?? [])).catch(() => {});
+            }
+            this.jobs = jobs;
+        } catch {}
+    }
+    async act(j: any, a: "start" | "pause") { try { await this.post(`/pipeline/jobs/${j.id}/${a}`); } catch (e: any) { this.error = String(e?.message || e); } this.refresh(); }
+    async del(j: any) { if (!confirm("Delete this job and its report? Cards already created stay.")) return; await fetch(`${ENV.BASE_URL}/pipeline/jobs/${j.id}`, { method: "DELETE", headers: this.h() }); this.refresh(); }
+    async openReport(j: any) { try { this.report = (await this.get("/pipeline/jobs/" + j.id)).report; } catch (e: any) { this.error = String(e?.message || e); } }
+    print() { window.print(); }
+}
