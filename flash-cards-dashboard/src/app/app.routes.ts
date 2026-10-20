@@ -1,4 +1,4 @@
-import { Routes } from "@angular/router";
+import { Routes } from "@angular/router"; 
 import { CrudPageComponent } from "../components/crud-page/crud-page.component";
 import { ConfigurableFocusTrap } from "@angular/cdk/a11y";
 import { BaseCrudConfig } from "../cruds-configs/base-crud-config.model";
