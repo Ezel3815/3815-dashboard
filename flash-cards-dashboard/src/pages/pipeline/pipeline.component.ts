@@ -7,7 +7,7 @@ import { AuthService } from "../../services/http-services/auth.service";
 interface Lec { id: string; name: string; file: File | null }
 interface Doc { id: string; name: string; names: string; lectures: Lec[]; styleText: string; styleFile: File | null }
 const uid = () => Math.random().toString(36).slice(2, 9);
-const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 15;
+const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 60;
 
 // One workflow, runs ON THE SERVER: create cards -> AI polish (review, fix, duplicates) -> pictures -> report.
 // This page only sends the files + settings, then shows progress and the final report.
@@ -63,9 +63,9 @@ const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 15;
                         <button class="ghost" (click)="rmDoctor(d)">Remove doctor</button>
                     </div>
                     <div class="bar">
-                        <label class="grow">Lecture names (one per line, in order)
-                            <textarea [(ngModel)]="d.names" rows="3" dir="auto" style="width:100%"></textarea></label>
-                        <button (click)="addLectures(d)" [disabled]="!d.names.trim()">Add these lectures</button>
+                        <label class="grow">Drop your lecture list here (one name per line; numbers and bullets are removed)
+                            <textarea [(ngModel)]="d.names" rows="5" dir="auto" style="width:100%" placeholder="1. Introduction&#10;2. Cell injury&#10;3. Inflammation"></textarea></label>
+                        <button class="primary" (click)="addLectures(d)" [disabled]="!d.names.trim()">Make lectures from this list</button>
                         @if (d.lectures.length) {
                             <label>Choose ALL the PDFs at once (matched in order)
                                 <input type="file" multiple accept="application/pdf,image/*" (change)="assignMany(d, $event)" /></label>
@@ -249,7 +249,7 @@ export class PipelineComponent implements OnDestroy {
     rmLecture(d: Doc, l: Lec) { d.lectures = d.lectures.filter((x) => x !== l); }
     addDoctor() { this.doctors.push({ id: uid(), name: "", names: "", lectures: [], styleText: "", styleFile: null }); }
     addLectures(d: Doc) {
-        for (const n of d.names.split("\n").map((x) => x.trim()).filter(Boolean)) if (!d.lectures.some((l) => l.name.toLowerCase() === n.toLowerCase())) d.lectures.push({ id: uid(), name: n, file: null });
+        for (const n of d.names.split("\n").map((x) => x.replace(/^\s*(?:\d+\s*[.)\-:]|[-*•])\s*/, "").trim()).filter(Boolean)) if (!d.lectures.some((l) => l.name.toLowerCase() === n.toLowerCase())) d.lectures.push({ id: uid(), name: n, file: null });
         d.names = "";
     }
     private ok(f: File) { return f.size <= MAX_BYTES && (f.type === "application/pdf" || f.type.startsWith("image/")); }
