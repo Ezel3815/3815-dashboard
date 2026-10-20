@@ -102,7 +102,9 @@ const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 15;
                 <label class="check"><input type="checkbox" [(ngModel)]="hideNew" /> Hide new folders until everything is finished</label>
             </div>
             <div class="bar">
-                <button class="primary" (click)="submit()" [disabled]="sending || !canStart()">{{ sending ? sendMsg : "Send to the server and start" }}</button>
+                <label>Start at (optional, leave empty to start now)
+                    <input type="datetime-local" [(ngModel)]="runAt" /></label>
+                <button class="primary" (click)="submit()" [disabled]="sending || !canStart()">{{ sending ? sendMsg : runAt ? "Upload and schedule" : "Send to the server and start" }}</button>
                 @if (error) { <span class="bad">{{ error }}</span> }
             </div>
         </section>
@@ -115,8 +117,10 @@ const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 15;
                         <b dir="auto">#{{ j.id }} · {{ j.title }}</b>
                         <span class="chip" [attr.data-s]="j.status">{{ j.status }}</span>
                         <span class="small">{{ j.done }}/{{ j.total }} lectures · {{ j.cards }} cards</span>
+                        @if (j.status === "scheduled" && j.runAt) { <span class="small">starts {{ j.runAt | date: 'medium' }}</span> }
                         <span class="grow"></span>
-                        @if (j.status === "running" || j.status === "queued") { <button (click)="act(j, 'pause')">Pause</button> }
+                        @if (j.status === "running" || j.status === "queued" || j.status === "scheduled") { <button (click)="act(j, 'pause')">{{ j.status === "scheduled" ? "Cancel schedule" : "Pause" }}</button> }
+                        @if (j.status === "scheduled") { <button (click)="act(j, 'start')">Start now</button> }
                         @if (["paused", "waiting", "error", "done"].includes(j.status) && j.done < j.total) { <button (click)="act(j, 'start')">Resume</button> }
                         @if (j.status === "done" || j.status === "error") { <button class="primary" (click)="openReport(j)">Open report</button> }
                         <button class="ghost" (click)="open[j.id] = !open[j.id]">{{ open[j.id] ? "Hide" : "Details" }}</button>
@@ -177,7 +181,7 @@ const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 15;
         .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 3px 0; }
         .job { border-top: 1px solid var(--mk-border); padding-top: 8px; margin-top: 8px; }
         .chip { font-size: 11px; padding: 1px 8px; border-radius: 999px; background: #e5e7eb; }
-        .chip[data-s=done] { background: #bbf7d0; } .chip[data-s=running] { background: #fde68a; } .chip[data-s=error] { background: #fecaca; } .chip[data-s=waiting] { background: #fed7aa; }
+        .chip[data-s=done] { background: #bbf7d0; } .chip[data-s=running] { background: #fde68a; } .chip[data-s=error] { background: #fecaca; } .chip[data-s=waiting] { background: #fed7aa; } .chip[data-s=scheduled] { background: #bfdbfe; }
         .log { font-size: 12px; max-height: 200px; overflow: auto; }
         button { cursor: pointer; padding: 6px 10px; } button.ghost { background: transparent; border: 1px solid var(--mk-border); border-radius: 8px; }
         .primary { background: var(--mk-accent); color: #fff; border: 0; border-radius: 8px; } .primary:disabled { opacity: .5; cursor: default; }
@@ -197,7 +201,7 @@ export class PipelineComponent implements OnDestroy {
     colorize = true; mainColor = "#009688"; hiColor = "#673ab7"; polishWithFile = true; cutout = true; hideNew = false;
     sending = false; sendMsg = ""; error = "";
     keys: any[] = []; jobs: any[] = []; open: Record<number, boolean> = {}; logs: Record<number, string[]> = {};
-    report: any = null; newKeys = ""; newRole = "any";
+    report: any = null; newKeys = ""; newRole = "any"; runAt = "";
     private timer: any; private seen = new Map<number, string>();
 
     constructor(private auth: AuthService) {
@@ -268,8 +272,8 @@ export class PipelineComponent implements OnDestroy {
                 const r = await fetch(`${ENV.BASE_URL}/pipeline/jobs/${id}/files/${l.id}`, { method: "POST", headers: this.h(false), body: fd });
                 if (!r.ok) throw new Error(`Upload of "${l.name}" failed (${r.status}). The job #${id} was not started.`);
             }
-            await this.post(`/pipeline/jobs/${id}/start`);
-            this.doctors = []; this.subject = "";
+            await this.post(`/pipeline/jobs/${id}/start`, this.runAt ? { runAt: new Date(this.runAt).getTime() } : undefined);
+            this.runAt = ""; this.doctors = []; this.subject = "";
             this.refresh();
         } catch (e: any) { this.error = String(e?.message || e); }
         this.sending = false;
