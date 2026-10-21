@@ -252,14 +252,20 @@ export class PipelineComponent implements OnDestroy {
         for (const n of d.names.split("\n").map((x) => x.replace(/^\s*(?:\d+\s*[.)\-:]|[-*•])\s*/, "").trim()).filter(Boolean)) if (!d.lectures.some((l) => l.name.toLowerCase() === n.toLowerCase())) d.lectures.push({ id: uid(), name: n, file: null });
         d.names = "";
     }
-    private ok(f: File) { return f.size <= MAX_BYTES && (f.type === "application/pdf" || f.type.startsWith("image/")); }
-    styleOne(d: Doc, e: Event) { const i = e.target as HTMLInputElement; const f = i.files?.[0]; if (f && this.ok(f)) d.styleFile = f; else if (f) this.error = `${f.name}: only PDF/image, max 18 MB`; i.value = ""; }
-    one(l: Lec, e: Event) { const i = e.target as HTMLInputElement; const f = i.files?.[0]; if (f && this.ok(f)) l.file = f; else if (f) this.error = `${f.name}: only PDF/image, max 18 MB`; i.value = ""; }
+    // The browser/phone-reported type can be WRONG (e.g. "text/html" for a real PDF downloaded from Drive/Telegram), so the file NAME decides here;
+    // the real content is checked by badFiles() before uploading.
+    private ok(f: File) { return f.size <= MAX_BYTES && (/\.(pdf|png|jpe?g|webp)$/i.test(f.name) || f.type === "application/pdf" || f.type.startsWith("image/")); }
+    private async realType(f: File): Promise<string> {
+        const b = new Uint8Array(await f.slice(0, 1024).arrayBuffer()); const t = String.fromCharCode(...b);
+        return t.includes("%PDF-") ? "application/pdf" : b[0] === 0x89 ? "image/png" : b[0] === 0xff ? "image/jpeg" : t.startsWith("RIFF") ? "image/webp" : f.type;
+    }
+    styleOne(d: Doc, e: Event) { const i = e.target as HTMLInputElement; const f = i.files?.[0]; if (f && this.ok(f)) d.styleFile = f; else if (f) this.error = `${f.name}: ${f.size > MAX_BYTES ? "bigger than 18 MB" : "not a PDF or image"}`; i.value = ""; }
+    one(l: Lec, e: Event) { const i = e.target as HTMLInputElement; const f = i.files?.[0]; if (f && this.ok(f)) l.file = f; else if (f) this.error = `${f.name}: ${f.size > MAX_BYTES ? "bigger than 18 MB" : "not a PDF or image"}`; i.value = ""; }
     assignMany(d: Doc, e: Event) {
         const i = e.target as HTMLInputElement;
         const files = Array.from(i.files ?? []).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
         const empty = d.lectures.filter((l) => !l.file);
-        files.slice(0, empty.length).forEach((f, k) => { if (this.ok(f)) empty[k].file = f; else this.error = `${f.name}: only PDF/image, max 18 MB`; });
+        files.slice(0, empty.length).forEach((f, k) => { if (this.ok(f)) empty[k].file = f; else this.error = `${f.name}: ${f.size > MAX_BYTES ? "bigger than 18 MB" : "not a PDF or image"}`; });
         i.value = "";
     }
     canStart() {
@@ -268,9 +274,25 @@ export class PipelineComponent implements OnDestroy {
             && this.doctors.every((d) => d.name.trim() && d.name.trim().length <= MAX_TITLE);
     }
 
+    /** Checks the first bytes of every file: a ".pdf" that is really an HTML page (failed download) is caught BEFORE uploading. */
+    private async badFiles(): Promise<string> {
+        const files: File[] = [...this.doctors.flatMap((d) => d.lectures.map((l) => l.file)), ...this.doctors.map((d) => d.styleFile)].filter((f): f is File => !!f);
+        const bad: string[] = [];
+        for (const f of files) {
+            const b = new Uint8Array(await f.slice(0, 1024).arrayBuffer());
+            const t = String.fromCharCode(...b);
+            const real = t.includes("%PDF-") || (b[0] === 0x89 && t.slice(1, 4) === "PNG") || (b[0] === 0xff && b[1] === 0xd8) || (t.startsWith("RIFF") && t.slice(8, 12) === "WEBP");
+            if (!real) bad.push(`${f.name} (${t.trimStart().toLowerCase().startsWith("<") ? "an HTML page, not a PDF" : "not a PDF or image"})`);
+        }
+        return bad.length ? `These files are not real PDFs: ${bad.slice(0, 5).join("; ")}${bad.length > 5 ? ` and ${bad.length - 5} more` : ""}. Download them again from the source and choose them again.` : "";
+    }
+
     async submit() {
         this.error = ""; this.sending = true;
         try {
+            this.sendMsg = "Checking the files…";
+            const bad = await this.badFiles();
+            if (bad) throw new Error(bad);
             localStorage.setItem("pipeline_settings", JSON.stringify({ instructions: this.instructions, cardCount: this.cardCount, passes: this.passes, threshold: this.threshold, deleteThreshold: this.deleteThreshold, colorize: this.colorize, mainColor: this.mainColor, hiColor: this.hiColor, polishWithFile: this.polishWithFile, cutout: this.cutout, hideNew: this.hideNew }));
             this.sendMsg = "Creating the job…";
             const { id } = await this.post("/pipeline/jobs", {
@@ -281,13 +303,13 @@ export class PipelineComponent implements OnDestroy {
             const all = this.doctors.flatMap((d) => d.lectures); let n = 0;
             for (const l of all) {
                 this.sendMsg = `Uploading ${++n}/${all.length}: ${l.name}`;
-                const fd = new FormData(); fd.append("file", l.file!, l.file!.name);
+                const fd = new FormData(); fd.append("file", new Blob([l.file!], { type: await this.realType(l.file!) }), l.file!.name);
                 const r = await fetch(`${ENV.BASE_URL}/pipeline/jobs/${id}/files/${l.id}`, { method: "POST", headers: this.h(false), body: fd });
                 if (!r.ok) throw new Error(`Upload of "${l.name}" failed (${r.status}). The job #${id} was not started.`);
             }
             for (const d of this.doctors.filter((x) => x.styleFile)) {
                 this.sendMsg = `Uploading previous questions of ${d.name}`;
-                const fd = new FormData(); fd.append("file", d.styleFile!, d.styleFile!.name);
+                const fd = new FormData(); fd.append("file", new Blob([d.styleFile!], { type: await this.realType(d.styleFile!) }), d.styleFile!.name);
                 const r = await fetch(`${ENV.BASE_URL}/pipeline/jobs/${id}/files/style_${d.id}`, { method: "POST", headers: this.h(false), body: fd });
                 if (!r.ok) throw new Error(`Upload of the previous questions of "${d.name}" failed (${r.status}). The job #${id} was not started.`);
             }
