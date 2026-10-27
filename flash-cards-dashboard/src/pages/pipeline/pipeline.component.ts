@@ -3,9 +3,11 @@ import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { ENV } from "../../environments/environment";
 import { AuthService } from "../../services/http-services/auth.service";
+import { geminiJson } from "../../utils/gemini-json";
+import { KeyPool } from "../../utils/key-pool";
 
-interface Lec { id: string; name: string; file: File | null }
-interface Doc { id: string; name: string; names: string; lectures: Lec[]; styleText: string; styleFile: File | null }
+interface Lec { id: string; name: string; file: File | null; naming?: boolean }
+interface Doc { id: string; name: string; names: string; lectures: Lec[]; styleText: string; styleFile: File | null; zipMsg?: string; over?: boolean }
 const uid = () => Math.random().toString(36).slice(2, 9);
 const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 60;
 
@@ -62,8 +64,14 @@ const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 60;
                         <label>Doctor name <input [(ngModel)]="d.name" dir="auto" style="width:220px" /></label>
                         <button class="ghost" (click)="rmDoctor(d)">Remove doctor</button>
                     </div>
+                    <div class="drop" [class.over]="d.over" (dragover)="$event.preventDefault(); d.over = true" (dragleave)="d.over = false" (drop)="onDrop(d, $event)">
+                        <b>Drop the ZIP of lectures here</b>
+                        <span class="small">The AI reads each file and writes the lecture names for you. You can also drop PDFs directly.</span>
+                        <input type="file" accept=".zip,application/zip,application/pdf,image/*" multiple (change)="onPick(d, $event)" />
+                        @if (d.zipMsg) { <span class="small">{{ d.zipMsg }}</span> }
+                    </div>
                     <div class="bar">
-                        <label class="grow">Drop your lecture list here (one name per line; numbers and bullets are removed)
+                        <label class="grow">…or type your lecture list (one name per line)
                             <textarea [(ngModel)]="d.names" rows="5" dir="auto" style="width:100%" placeholder="1. Introduction&#10;2. Cell injury&#10;3. Inflammation"></textarea></label>
                         <button class="primary" (click)="addLectures(d)" [disabled]="!d.names.trim()">Make lectures from this list</button>
                         @if (d.lectures.length) {
@@ -81,6 +89,7 @@ const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 60;
                     @for (l of d.lectures; track l.id) {
                         <div class="row">
                             <input [(ngModel)]="l.name" dir="auto" style="width:240px" />
+                            @if (l.naming) { <span class="small">✨ AI is naming…</span> }
                             <span class="small">{{ l.file ? l.file.name + " · " + mb(l.file.size) + " MB" : "no file yet" }}</span>
                             @if (!l.file) { <input type="file" accept="application/pdf,image/*" (change)="one(l, $event)" /> }
                             <button class="ghost" (click)="rmLecture(d, l)">✕</button>
@@ -190,6 +199,8 @@ const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 60;
         .grow { flex: 1; min-width: 200px; } .check { flex-direction: row !important; align-items: center; gap: 6px; font-size: 13px !important; }
         .small { font-size: 12px; color: var(--mk-text-soft); } .bad { color: #b91c1c; font-size: 13px; }
         .doc { border: 1px dashed #cbd5e1; border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; }
+        .drop { border: 2px dashed #94a3b8; border-radius: 12px; padding: 14px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 6px; align-items: center; text-align: center; }
+        .drop.over { border-color: var(--mk-accent); background: #f0fdfa; }
         .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 3px 0; }
         .job { border-top: 1px solid var(--mk-border); padding-top: 8px; margin-top: 8px; }
         .chip { font-size: 11px; padding: 1px 8px; border-radius: 999px; background: #e5e7eb; }
@@ -235,7 +246,7 @@ export class PipelineComponent implements OnDestroy {
     }
     private loadKeys() { this.get("/pipeline/keys").then((k) => (this.keys = k)).catch(() => {}); }
     async addKeys() {
-        try { const r = await this.post("/pipeline/keys", { text: this.newKeys, role: this.newRole }); this.newKeys = ""; this.error = r.added ? "" : "Those keys were already saved."; }
+        try { KeyPool.shared().addKeys(this.newKeys, this.newRole as any); const r = await this.post("/pipeline/keys", { text: this.newKeys, role: this.newRole }); this.newKeys = ""; this.error = r.added ? "" : "Those keys were already saved."; }
         catch (e: any) { this.error = String(e?.message || e); }
         this.loadKeys();
     }
@@ -268,6 +279,71 @@ export class PipelineComponent implements OnDestroy {
         files.slice(0, empty.length).forEach((f, k) => { if (this.ok(f)) empty[k].file = f; else this.error = `${f.name}: ${f.size > MAX_BYTES ? "bigger than 18 MB" : "not a PDF or image"}`; });
         i.value = "";
     }
+    // ---- ZIP / bulk drop: unzip in the browser, make one lecture per file, then let the AI write the names ----
+    onPick(d: Doc, e: Event) { const i = e.target as HTMLInputElement; const fs = Array.from(i.files ?? []); i.value = ""; return this.ingest(d, fs); }
+    onDrop(d: Doc, e: DragEvent) { e.preventDefault(); d.over = false; return this.ingest(d, Array.from(e.dataTransfer?.files ?? [])); }
+
+    private async ingest(d: Doc, dropped: File[]) {
+        this.error = ""; d.zipMsg = "Reading…";
+        const files: File[] = [];
+        for (const f of dropped) {
+            if (/\.zip$/i.test(f.name) || f.type === "application/zip" || f.type === "application/x-zip-compressed") {
+                try {
+                    const JSZip = (await import("jszip")).default;
+                    const zip = await JSZip.loadAsync(f);
+                    for (const en of Object.values(zip.files)) {
+                        const base = en.name.split("/").pop() ?? "";
+                        if (en.dir || en.name.startsWith("__MACOSX/") || base.startsWith(".") || !/\.(pdf|png|jpe?g|webp)$/i.test(base)) continue;
+                        const blob = await en.async("blob");
+                        const mime = /\.pdf$/i.test(base) ? "application/pdf" : /\.png$/i.test(base) ? "image/png" : /\.webp$/i.test(base) ? "image/webp" : "image/jpeg";
+                        files.push(new File([blob], en.name.replace(/\//g, " - "), { type: mime }));
+                    }
+                } catch { this.error = `${f.name}: could not open this ZIP.`; }
+            } else files.push(f);
+        }
+        files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+        const added: Lec[] = []; let skipped = 0;
+        for (const f of files) {
+            if (!this.ok(f)) { skipped++; continue; }
+            const l: Lec = { id: uid(), name: this.fromFileName(f.name), file: f, naming: true };
+            d.lectures.push(l); added.push(l);
+        }
+        d.zipMsg = `${added.length} lectures added${skipped ? ` · ${skipped} skipped (not PDF/image or over 18 MB)` : ""}. The AI is naming them…`;
+        await this.nameLectures(d, added);
+    }
+
+    /** "03_Cell-injury (final).pdf" -> "Cell injury (final)" : used as a hint for the AI and as the fallback name. */
+    private fromFileName(n: string) {
+        return n.replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").replace(/^\s*(?:lec(?:ture)?\.?\s*)?\d+\s*[.)\-:]*\s*/i, "").replace(/\s+/g, " ").trim().slice(0, MAX_TITLE) || n.replace(/\.[^.]+$/, "").slice(0, MAX_TITLE);
+    }
+
+    private async nameLectures(d: Doc, ls: Lec[]) {
+        const pool = KeyPool.shared();
+        if (!pool.keys.some((k) => !k.dead)) {
+            ls.forEach((l) => (l.naming = false));
+            d.zipMsg = `${ls.length} lectures added with names taken from the file names. Add an AI key above to let the AI write better names.`;
+            return;
+        }
+        const schema = { type: "OBJECT", properties: { name: { type: "STRING" } }, required: ["name"] };
+        const queue = [...ls]; let fails = 0, done = 0;
+        const worker = async () => {
+            for (let l = queue.shift(); l; l = queue.shift()) {
+                try {
+                    const base64: string = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(l.file!); });
+                    const mime = await this.realType(l.file!);
+                    const prompt = `This file is one university lecture (slides or notes). Write its lecture title: short (max 8 words, under ${MAX_TITLE} characters), taken from the title slide or the main topic, in the SAME language as the document. No numbering, no doctor name, no file extension. The file is called "${l.file!.name}" (a hint only; ignore it if the content says otherwise). Answer as JSON: {"name": "..."}`;
+                    const { data } = await pool.run((key) => geminiJson({ apiKey: key, model: "gemini-3.5-flash-lite", prompt, file: { base64, mime }, schema, maxTokens: 200, fast: true }), 90e3, { role: "write" });
+                    const n = String(data?.name ?? "").replace(/^\s*\d+\s*[.)\-:]\s*/, "").trim().slice(0, MAX_TITLE);
+                    if (n) l.name = n;
+                } catch { fails++; }
+                l.naming = false; done++;
+                d.zipMsg = `AI named ${done}/${ls.length}…`;
+            }
+        };
+        await Promise.all([worker(), worker()]);
+        d.zipMsg = fails ? `${ls.length - fails}/${ls.length} named by the AI. ${fails} kept the file name — check them below.` : `All ${ls.length} named by the AI. Check them below, then start.`;
+    }
+
     canStart() {
         const ls = this.doctors.flatMap((d) => d.lectures);
         return this.yearId != null && !!this.subject.trim() && this.subject.trim().length <= MAX_TITLE && ls.length > 0 && ls.every((l) => l.file && l.name.trim().length <= MAX_TITLE)
