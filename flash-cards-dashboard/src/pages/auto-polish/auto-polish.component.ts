@@ -383,8 +383,8 @@ ${JSON.stringify(part.map((c) => ({ id: c.id, q: plain(c.q).slice(0, 140), a: pl
                         const nq = cleanCardHtml(o.new_q), na = cleanCardHtml(o.new_a);
                         if (norm(nq) !== norm(c.q) || norm(na) !== norm(c.a)) this.fixes.push({ c: { ...c, q: c.q, a: c.a }, newQ: nq, newA: na, reason: String(o.reason ?? ""), conf, apply: false, st: "idle", msg: "" });
                     }
-                    if (this.optImages && c.noPic && o.needs_image && clamp(o.image_conf) >= 50)
-                        needPics.push({ c, idea: String(o.image_idea ?? ""), terms: (Array.isArray(o.en_terms) ? o.en_terms : []).map(String).filter(Boolean).slice(0, 3), conf: clamp(o.image_conf) });
+                    if (this.optImages && c.noPic && o.needs_image && clamp(o.image_conf) >= 30)
+                        needPics.push({ c, idea: String(o.image_idea ?? ""), terms: (Array.isArray(o.en_terms) ? o.en_terms : []).map(String).filter(Boolean).slice(0, 4), conf: clamp(o.image_conf) });
                 }
             }
             this.say(`${d.title}: review done, ${needPics.length} cards want a picture`);
@@ -406,7 +406,7 @@ For EACH card decide:
 - verdict "fix": ambiguous or misleading question, an answer that is wrong or incomplete${hasSrc ? " compared with the file" : ""}, two facts in one card, typo. Provide "new_q" and "new_a": the corrected card in the SAME language and the SAME simple HTML style (<b>, <i>, <u>, <br>, <span style="color:#rrggbb">) as the original; keep any {{c1::...}} markers exactly; never change the meaning unless it was wrong.
 - verdict "remove": too trivial, meaningless, garbled, or not worth testing.
 Give "confidence" 0-100 (how sure you are of YOUR verdict) and a one-sentence "reason" in the card's language.
-Then decide about a picture: "needs_image" is true ONLY if a picture of a specific structure, organ, diagram, drug structure, organism, clinical sign or instrument would clearly help memorise this card. It is false for definitions, lists, numbers, mechanisms, classifications and pure text facts. "image_conf" is 0-100. If true: "image_idea" = the thing to show in a few English words, "en_terms" = 2-3 English search phrases for Wikipedia / Wikimedia Commons, most specific first (proper English medical names). Otherwise leave them empty.
+Then decide about a picture: "needs_image" is true whenever a picture would help a student see or memorise what the card is about: anatomy and structures, organs, histology, pathology and gross specimens, radiology (X-ray, CT, MRI, ultrasound), ECG/EEG traces, microbiology and organisms, parasites, clinical signs and rashes, procedures, instruments, drug / molecule structures, pathways and algorithms that have a well-known diagram, graphs. When in doubt and a picture of the subject is likely to exist, say true. It is false only for pure text facts with nothing to look at (definitions, numbers, doses, lists of names, legal or ethical rules). "image_conf" is 0-100. If true: "image_idea" = the thing to show in a few English words, "en_terms" = 3-4 English search phrases for Wikipedia / Wikimedia Commons, most specific first and then broader (proper English medical names). Otherwise leave them empty.
 For "keep" cards, new_q and new_a must be empty strings.
 Return ONLY a JSON array: [{"id":1,"verdict":"keep","confidence":90,"reason":"...","new_q":"","new_a":"","needs_image":false,"image_conf":0,"image_idea":"","en_terms":[]}]
 
@@ -421,21 +421,21 @@ ${JSON.stringify(part.map((c) => ({ id: c.id, q: c.q, a: c.a, has_picture: !c.no
         let found: Cand[] = [];
         for (const t of terms) {
             try {
-                const j = await this.getJson(`https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=0&gsrlimit=4&gsrsearch=${encodeURIComponent(t)}&prop=pageimages&piprop=thumbnail&pithumbsize=600`);
+                const j = await this.getJson(`https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=0&gsrlimit=6&gsrsearch=${encodeURIComponent(t)}&prop=pageimages&piprop=thumbnail&pithumbsize=600`);
                 for (const p of (Object.values(j?.query?.pages || {}) as any[]).sort((a, b) => (a.index ?? 0) - (b.index ?? 0)))
                     if (p.thumbnail?.source) found.push({ thumb: p.thumbnail.source, title: p.title + " (en)", src: "https://en.wikipedia.org/wiki/" + encodeURIComponent(p.title), lic: "Wikipedia" });
             } catch {}
             try {
-                const j = await this.getJson(`https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=6&gsrsearch=${encodeURIComponent(t)}${this.IMGQ}`);
+                const j = await this.getJson(`https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=10&gsrsearch=${encodeURIComponent(t)}${this.IMGQ}`);
                 for (const p of (Object.values(j?.query?.pages || {}) as any[]).sort((a, b) => (a.index ?? 0) - (b.index ?? 0))) {
                     const ii = p.imageinfo?.[0];
                     if (ii && /^image\/(jpeg|png|webp|gif)/.test(ii.mime)) found.push({ thumb: ii.thumburl || ii.url, title: String(p.title || "").replace(/^File:/, ""), src: ii.descriptionurl || "", lic: ii.extmetadata?.LicenseShortName?.value || "" });
                 }
             } catch {}
         }
-        if (found.length < 4 && terms[0]) {
+        if (found.length < 8 && terms[0]) {
             try {
-                const j = await this.getJson(`https://api.openverse.org/v1/images/?q=${encodeURIComponent(terms[0])}&page_size=6&mature=false&license_type=all-cc`);
+                const j = await this.getJson(`https://api.openverse.org/v1/images/?q=${encodeURIComponent(terms[0])}&page_size=10&mature=false&license_type=all-cc`);
                 for (const r of j.results || []) found.push({ thumb: r.thumbnail || r.url, title: r.title || "", src: r.foreign_landing_url || "", lic: String(r.license || "").toUpperCase() });
             } catch {}
         }
@@ -455,28 +455,35 @@ ${JSON.stringify(part.map((c) => ({ id: c.id, q: c.q, a: c.a, has_picture: !c.no
         } catch { return null; }
     }
     private async findPicture(p: { c: PCard; idea: string; terms: string[]; conf: number }) {
-        const terms = p.terms.length ? p.terms : p.idea ? [p.idea] : [];
+        const terms = [...p.terms, ...(p.idea ? [p.idea] : [])].filter((t, i, a) => a.indexOf(t) === i).slice(0, 4);
         if (!terms.length) return;
-        const cands = (await this.searchCands(terms)).slice(0, 6);
-        const shots: { cand: Cand; img: { base64: string; mime: string } }[] = [];
-        for (const c of cands) { const img = await this.jpegB64(c.thumb); if (img) shots.push({ cand: c, img }); if (shots.length >= 4) break; }
-        if (!shots.length) { this.noPicture.push(`${plain(p.c.q).slice(0, 80)}  (${p.idea}: nothing found)`); return; }
-        const { data } = await this.ai(`You are a strict medical-education picture editor. Look at the ${shots.length} attached pictures (picture 0, 1, 2... in the order attached) for this flashcard.
+        const cands = (await this.searchCands(terms)).slice(0, 24);
+        const ROUND = 6; // the vision model sees 6 candidates at a time; if it rejects them all, it gets a second set
+        let why = "nothing found";
+        for (let r = 0; r < 4 && r * ROUND < cands.length; r++) {
+            const shots: { cand: Cand; img: { base64: string; mime: string } }[] = [];
+            for (const c of cands.slice(r * ROUND, (r + 1) * ROUND)) { const img = await this.jpegB64(c.thumb); if (img) shots.push({ cand: c, img }); }
+            if (!shots.length) continue;
+            const { data } = await this.ai(`You are a medical-education picture editor. Look at the ${shots.length} attached pictures (picture 0, 1, 2... in the order attached) for this flashcard.
 Card front: ${plain(p.c.q)}
 Card back: ${plain(p.c.a)}
 Thing to show: ${p.idea}
 The picture will be placed on the ${p.c.side} of the card.
 Candidate titles: ${shots.map((s, i) => `${i}: ${s.cand.title}`).join(" | ")}
-Choose the ONE picture that clearly shows the actual thing (right organ / structure / drug / organism / diagram), is sharp and uncluttered, and would help a student memorise this card. Prefer clean diagrams or labelled-free illustrations.
-Reject ALL (pick = -1) if none is correct, if they show something only sharing a word, contain watermarks or ads, are a collage, are too small or blurry, or (when the picture goes on the FRONT) would print the answer as a text label.
-"confidence" 0-100 is how sure you are the pick is right; "reason" is one sentence in the card's language.
+Choose the ONE picture that best shows the thing (right organ / structure / drug / organism / diagram / sign) and would help a student memorise this card. A good, usable picture of the right subject is enough: it does not have to be perfect. Prefer clean diagrams and illustrations, but a clear photo, histology slide, scan or ECG of the right subject is fine too.
+Reject ALL (pick = -1) ONLY if none shows the right subject, if they only share a word with it, contain watermarks or ads, are a collage, are unreadably small or blurry, or (when the picture goes on the FRONT) would print the answer as a text label.
+"confidence" scale: 90-100 = unmistakably the right subject, clear and usable; 80-89 = right subject, small flaws; 60-79 = probably right but unsure; below 60 = doubtful. Judge the SUBJECT and usefulness, not artistic quality. "reason" is one sentence in the card's language.
 Return ONLY JSON: {"pick": 0, "confidence": 90, "reason": "..."}`,
-            { type: "OBJECT", properties: { pick: { type: "INTEGER" }, confidence: { type: "NUMBER" }, reason: { type: "STRING" } }, required: ["pick", "confidence", "reason"] },
-            { files: shots.map((s) => s.img), pics: true, maxTokens: 600 });
-        const pick = Number(data?.pick);
-        if (!Number.isInteger(pick) || pick < 0 || pick >= shots.length) { this.noPicture.push(`${plain(p.c.q).slice(0, 80)}  (${p.idea}: ${String(data?.reason ?? "no picture fits")})`); return; }
-        const cs = shots.map((s) => s.cand);
-        this.imgs.push({ c: p.c, idea: p.idea, cands: cs, pick, reason: String(data?.reason ?? ""), conf: Math.min(clamp(data?.confidence), p.conf), apply: false, bg: this.optBg, st: "idle", msg: "", preview: cs[pick].thumb });
+                { type: "OBJECT", properties: { pick: { type: "INTEGER" }, confidence: { type: "NUMBER" }, reason: { type: "STRING" } }, required: ["pick", "confidence", "reason"] },
+                { files: shots.map((s) => s.img), pics: true, maxTokens: 600 });
+            const pick = Number(data?.pick);
+            if (!Number.isInteger(pick) || pick < 0 || pick >= shots.length) { why = String(data?.reason ?? "no picture fits"); continue; }
+            const cs = shots.map((s) => s.cand);
+            // confidence = how sure the picture editor is about the PICK (not how badly the card wanted a picture)
+            this.imgs.push({ c: p.c, idea: p.idea, cands: cs, pick, reason: String(data?.reason ?? ""), conf: clamp(data?.confidence), apply: false, bg: this.optBg, st: "idle", msg: "", preview: cs[pick].thumb });
+            return;
+        }
+        this.noPicture.push(`${plain(p.c.q).slice(0, 80)}  (${p.idea}: ${why})`);
     }
     choose(m: Img, i: number) { m.pick = i; m.preview = m.cands[i].thumb; m.apply = true; }
 
