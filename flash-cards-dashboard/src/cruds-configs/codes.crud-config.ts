@@ -88,8 +88,8 @@ export class CodesCrudConfig implements BaseCrudConfig {
         },
     };
     generateForm: Form = {
-        length: { title: "Length", type: FieldType.NUMBER },
-        count: { title: "Count", type: FieldType.NUMBER },
+        length: { title: "Length (1-32)", type: FieldType.NUMBER, default: 8 },
+        count: { title: "Count", type: FieldType.NUMBER, default: 1 },
 
         decks_ids: {
             title: "Parent",
@@ -103,7 +103,7 @@ export class CodesCrudConfig implements BaseCrudConfig {
     };
 
     updateForm: Form = {
-        title: { title: "Title", type: FieldType.STRING },
+        code: { title: "Code", type: FieldType.STRING },
         decks_ids: {
             title: "Parent",
             type: FieldType.ASYNC_MULTI_SELECT,
@@ -116,6 +116,11 @@ export class CodesCrudConfig implements BaseCrudConfig {
     };
 
     onCreate() {
+        // One window for creating codes: length + count + deck(s)
+        this.onGenerate();
+    }
+
+    onCreateSingle() {
         const dialogRef = this.dialog.open(DialogFormComponent, {
             data: {
                 form: this.createForm,
