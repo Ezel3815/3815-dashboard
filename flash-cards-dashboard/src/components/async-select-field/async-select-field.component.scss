@@ -1,3 +1,22 @@
 mat-card {
     max-height: 80vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+// The list scrolls inside the dialog; the OK / Cancel row stays visible at the bottom.
+mat-card-content {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+:host ::ng-deep .buttons {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    padding: 8px 0;
+    background: var(--mk-surface, #fff);
 }
