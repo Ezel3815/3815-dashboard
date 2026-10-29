@@ -1,3 +1,3 @@
 export const ENV = {
-    BASE_URL: "https://mozaik-backend-e981d.containers.snapdeploy.app",
+    BASE_URL: "https://three815-backend.onrender.com",
 };
