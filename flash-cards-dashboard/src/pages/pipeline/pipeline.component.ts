@@ -107,6 +107,7 @@ const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 60;
                 <label>Completeness passes
                     <select [(ngModel)]="passes" style="width:70px"><option [ngValue]="0">0</option><option [ngValue]="1">1</option><option [ngValue]="2">2</option></select></label>
                 <label>Auto-apply fixes / pictures from confidence <input type="number" min="50" max="100" [(ngModel)]="threshold" style="width:80px" /></label>
+                <label>Auto-add pictures from confidence <input type="number" min="40" max="100" [(ngModel)]="pictureThreshold" style="width:80px" /></label>
                 <label>Auto-delete only from confidence <input type="number" min="70" max="100" [(ngModel)]="deleteThreshold" style="width:80px" /></label>
             </div>
             <div class="bar">
@@ -220,7 +221,7 @@ export class PipelineComponent implements OnDestroy {
     readonly MAX_TITLE = MAX_TITLE;
     years: { id: number; title: string }[] = []; private roots: any[] = [];
     yearId: number | null = null; subject = ""; doctors: Doc[] = [];
-    instructions = ""; cardCount: number | null = null; passes = 1; threshold = 85; deleteThreshold = 92;
+    instructions = ""; cardCount: number | null = null; passes = 1; threshold = 85; deleteThreshold = 92; pictureThreshold = 70;
     colorize = true; mainColor = "#009688"; hiColor = "#673ab7"; polishWithFile = true; cutout = true; hideNew = false;
     sending = false; sendMsg = ""; error = "";
     keys: any[] = []; jobs: any[] = []; open: Record<number, boolean> = {}; logs: Record<number, string[]> = {};
@@ -369,11 +370,11 @@ export class PipelineComponent implements OnDestroy {
             this.sendMsg = "Checking the files…";
             const bad = await this.badFiles();
             if (bad) throw new Error(bad);
-            localStorage.setItem("pipeline_settings", JSON.stringify({ instructions: this.instructions, cardCount: this.cardCount, passes: this.passes, threshold: this.threshold, deleteThreshold: this.deleteThreshold, colorize: this.colorize, mainColor: this.mainColor, hiColor: this.hiColor, polishWithFile: this.polishWithFile, cutout: this.cutout, hideNew: this.hideNew }));
+            localStorage.setItem("pipeline_settings", JSON.stringify({ instructions: this.instructions, cardCount: this.cardCount, passes: this.passes, threshold: this.threshold, deleteThreshold: this.deleteThreshold, pictureThreshold: this.pictureThreshold, colorize: this.colorize, mainColor: this.mainColor, hiColor: this.hiColor, polishWithFile: this.polishWithFile, cutout: this.cutout, hideNew: this.hideNew }));
             this.sendMsg = "Creating the job…";
             const { id } = await this.post("/pipeline/jobs", {
                 title: this.subject.trim(),
-                config: { subject: this.subject.trim(), yearId: this.yearId, instructions: this.instructions, cardCount: this.cardCount, passes: this.passes, colorize: this.colorize, mainColor: this.mainColor, hiColor: this.hiColor, hideNew: this.hideNew, threshold: this.threshold, deleteThreshold: this.deleteThreshold, polishWithFile: this.polishWithFile, cutout: this.cutout },
+                config: { subject: this.subject.trim(), yearId: this.yearId, instructions: this.instructions, cardCount: this.cardCount, passes: this.passes, colorize: this.colorize, mainColor: this.mainColor, hiColor: this.hiColor, hideNew: this.hideNew, threshold: this.threshold, deleteThreshold: this.deleteThreshold, pictureThreshold: this.pictureThreshold, polishWithFile: this.polishWithFile, cutout: this.cutout },
                 doctors: this.doctors.map((d) => ({ id: d.id, name: d.name, styleText: d.styleText, lectures: d.lectures.map((l) => ({ id: l.id, name: l.name, fileName: l.file!.name, size: l.file!.size })) })),
             });
             const all = this.doctors.flatMap((d) => d.lectures); let n = 0;
