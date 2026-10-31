@@ -407,7 +407,7 @@ export class PipelineComponent implements OnDestroy {
                 this.seen.set(j.id, j.status);
                 if (this.open[j.id]) this.get("/pipeline/jobs/" + j.id).then((d) => (this.logs[j.id] = d.log ?? [])).catch(() => {});
             }
-            this.jobs = jobs;
+            this.jobs = jobs.filter((j: any) => j.kind !== "mcq"); // MCQ jobs have their own page
         } catch {}
     }
     async act(j: any, a: "start" | "pause") { try { await this.post(`/pipeline/jobs/${j.id}/${a}`); } catch (e: any) { this.error = String(e?.message || e); } this.refresh(); }
