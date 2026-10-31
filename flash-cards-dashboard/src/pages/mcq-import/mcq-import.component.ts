@@ -5,8 +5,9 @@ import { ENV } from "../../environments/environment";
 import { AuthService } from "../../services/http-services/auth.service";
 
 interface Item { id: string; name: string; file: File }
+interface Doc { id: string; name: string; items: Item[]; zipMsg?: string; over?: boolean }
 const uid = () => Math.random().toString(36).slice(2, 9);
-const MAX_BYTES = 18 * 1024 * 1024;
+const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 60;
 const EXT = /\.(pdf|png|jpe?g|webp|txt|md|csv|json)$/i;
 
 // MCQ import. The ZIP already contains the questions: the server AI only reads them (word for word) and finds / chooses the correct answer.
@@ -24,26 +25,37 @@ const EXT = /\.(pdf|png|jpe?g|webp|txt|md|csv|json)$/i;
 
         <section class="panel">
             <div class="bar">
-                <label>Subject
-                    <select [(ngModel)]="subjectId" style="min-width:240px" dir="auto">
-                        <option value="">➕ New subject…</option>
-                        @for (s of subjects; track s.id) { <option [value]="s.id">{{ s.name }}@if (s.name_en) { · {{ s.name_en }} } ({{ s._count?.questions ?? 0 }} q)</option> }
+                <label>Year
+                    <select [(ngModel)]="yearId" style="min-width:200px" dir="auto">
+                        <option [ngValue]="null">Choose the year…</option>
+                        @for (y of years; track y.id) { <option [ngValue]="y.id">{{ y.title }}</option> }
                     </select></label>
-                @if (!subjectId) { <label>New subject name <input [(ngModel)]="subjectName" dir="auto" style="width:240px" /></label> }
+                <label>Subject (max {{ MAX_TITLE }} characters)
+                    <input [(ngModel)]="subject" dir="auto" list="mcqsubj" style="width:240px" />
+                    <datalist id="mcqsubj">@for (t of subjectOptions(); track t) { <option [value]="t"></option> }</datalist></label>
+                <button (click)="addDoctor()">+ Add doctor</button>
             </div>
+            @if (subject.trim() && matchedSubject(); as m) { <div class="small">This subject already exists ({{ m._count?.questions ?? 0 }} questions). New collections will be added to it.</div> }
 
-            <div class="drop" [class.over]="over" (dragover)="$event.preventDefault(); over = true" (dragleave)="over = false" (drop)="onDrop($event)">
-                <b>Drop the ZIP of questions here</b>
-                <span class="small">Each file in the ZIP becomes one collection (lecture / exam) of the subject. PDF, images, or text files. Max 18 MB per file.</span>
-                <input type="file" accept=".zip,application/zip,application/pdf,image/*,.txt,.md,.csv,.json" multiple (change)="onPick($event)" />
-                @if (zipMsg) { <span class="small">{{ zipMsg }}</span> }
-            </div>
-
-            @for (it of items; track it.id) {
-                <div class="row">
-                    <input [(ngModel)]="it.name" dir="auto" style="width:300px" title="Collection name shown in the app" />
-                    <span class="small">{{ it.file.name }} · {{ mb(it.file.size) }} MB</span>
-                    <button class="ghost" (click)="rm(it)">✕</button>
+            @for (d of doctors; track d.id) {
+                <div class="doc">
+                    <div class="bar">
+                        <label>Doctor name <input [(ngModel)]="d.name" dir="auto" style="width:220px" /></label>
+                        <button class="ghost" (click)="rmDoctor(d)">Remove doctor</button>
+                    </div>
+                    <div class="drop" [class.over]="d.over" (dragover)="$event.preventDefault(); d.over = true" (dragleave)="d.over = false" (drop)="onDrop(d, $event)">
+                        <b>Drop the ZIP of questions here</b>
+                        <span class="small">Each file in the ZIP becomes one collection (lecture / exam) of this doctor. PDF, images, or text files. Max 18 MB per file.</span>
+                        <input type="file" accept=".zip,application/zip,application/pdf,image/*,.txt,.md,.csv,.json" multiple (change)="onPick(d, $event)" />
+                        @if (d.zipMsg) { <span class="small">{{ d.zipMsg }}</span> }
+                    </div>
+                    @for (it of d.items; track it.id) {
+                        <div class="row">
+                            <input [(ngModel)]="it.name" dir="auto" style="width:300px" title="Collection name shown in the app" />
+                            <span class="small">{{ it.file.name }} · {{ mb(it.file.size) }} MB</span>
+                            <button class="ghost" (click)="rm(d, it)">✕</button>
+                        </div>
+                    }
                 </div>
             }
         </section>
@@ -148,6 +160,7 @@ const EXT = /\.(pdf|png|jpe?g|webp|txt|md|csv|json)$/i;
         .small { font-size: 12px; color: var(--mk-text-soft); } .bad { color: #b91c1c; font-size: 13px; }
         .drop { border: 2px dashed #94a3b8; border-radius: 12px; padding: 14px; margin: 10px 0; display: flex; flex-direction: column; gap: 6px; align-items: center; text-align: center; }
         .drop.over { border-color: var(--mk-accent); background: #f0fdfa; }
+        .doc { border: 1px solid var(--mk-border); border-radius: 10px; padding: 8px 12px; margin-top: 10px; }
         .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 3px 0; }
         .job { border-top: 1px solid var(--mk-border); padding-top: 8px; margin-top: 8px; }
         .chip { font-size: 11px; padding: 1px 8px; border-radius: 999px; background: #e5e7eb; }
@@ -165,8 +178,10 @@ const EXT = /\.(pdf|png|jpe?g|webp|txt|md|csv|json)$/i;
     `],
 })
 export class McqImportComponent implements OnDestroy {
-    subjects: any[] = []; subjectId = ""; subjectName = "";
-    items: Item[] = []; over = false; zipMsg = "";
+    readonly MAX_TITLE = MAX_TITLE;
+    subjects: any[] = [];
+    years: { id: number; title: string }[] = []; private roots: any[] = [];
+    yearId: number | null = null; subject = ""; doctors: Doc[] = [];
     instructions = ""; autoPublish = true; publishThreshold = 90; runAt = "";
     sending = false; sendMsg = ""; error = ""; noKeys = false;
     jobs: any[] = []; open: Record<number, boolean> = {}; logs: Record<number, string[]> = {};
@@ -178,6 +193,9 @@ export class McqImportComponent implements OnDestroy {
         const s = JSON.parse(localStorage.getItem("mcq_import_settings") || "null");
         if (s) Object.assign(this, s);
         this.loadSubjects();
+        fetch(`${ENV.BASE_URL}/decks/hierarchy`, { headers: this.h() }).then((r) => r.json()).then((j) => {
+            this.roots = j ?? []; this.years = this.roots.filter((r) => r.by_admin !== false).map((r) => ({ id: r.id, title: r.title }));
+        }).catch(() => {});
         this.refresh(); this.timer = setInterval(() => this.refresh(), 6000);
     }
     ngOnDestroy() { clearInterval(this.timer); }
@@ -192,12 +210,16 @@ export class McqImportComponent implements OnDestroy {
     mb(n: number) { return (n / 1048576).toFixed(1); }
 
     // ---- files ----
-    onPick(e: Event) { const i = e.target as HTMLInputElement; const fs = Array.from(i.files ?? []); i.value = ""; return this.ingest(fs); }
-    onDrop(e: DragEvent) { e.preventDefault(); this.over = false; return this.ingest(Array.from(e.dataTransfer?.files ?? [])); }
-    rm(it: Item) { this.items = this.items.filter((x) => x !== it); }
+    onPick(d: Doc, e: Event) { const i = e.target as HTMLInputElement; const fs = Array.from(i.files ?? []); i.value = ""; return this.ingest(d, fs); }
+    onDrop(d: Doc, e: DragEvent) { e.preventDefault(); d.over = false; return this.ingest(d, Array.from(e.dataTransfer?.files ?? [])); }
+    subjectOptions() { return (this.roots.find((r) => r.id === this.yearId)?.children ?? []).filter((c: any) => c.by_admin !== false).map((c: any) => c.title); }
+    matchedSubject() { const t = this.subject.trim().toLowerCase(); return t ? this.subjects.find((s) => String(s.name ?? "").trim().toLowerCase() === t || String(s.name_en ?? "").trim().toLowerCase() === t) : undefined; }
+    addDoctor() { this.doctors.push({ id: uid(), name: "", items: [] }); }
+    rmDoctor(d: Doc) { this.doctors = this.doctors.filter((x) => x !== d); }
+    rm(d: Doc, it: Item) { d.items = d.items.filter((x) => x !== it); }
     private nameOf(n: string) { return n.replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").replace(/^\s*\d+\s*[.)\-:]\s*/, "").replace(/\s+/g, " ").trim().slice(0, 120) || n; }
-    private async ingest(dropped: File[]) {
-        this.error = ""; this.zipMsg = "Reading…";
+    private async ingest(d: Doc, dropped: File[]) {
+        this.error = ""; d.zipMsg = "Reading…";
         const files: File[] = [];
         for (const f of dropped) {
             if (/\.zip$/i.test(f.name) || f.type === "application/zip" || f.type === "application/x-zip-compressed") {
@@ -216,11 +238,16 @@ export class McqImportComponent implements OnDestroy {
         let skipped = 0, added = 0;
         for (const f of files) {
             if (!EXT.test(f.name) || f.size > MAX_BYTES || f.size === 0) { skipped++; continue; }
-            this.items.push({ id: uid(), name: this.nameOf(f.name), file: f }); added++;
+            d.items.push({ id: uid(), name: this.nameOf(f.name), file: f }); added++;
         }
-        this.zipMsg = `${added} files added${skipped ? ` · ${skipped} skipped (unsupported type, empty, or over 18 MB)` : ""}. Check the names below, then start.`;
+        d.zipMsg = `${added} files added${skipped ? ` · ${skipped} skipped (unsupported type, empty, or over 18 MB)` : ""}. Check the names below, then start.`;
     }
-    canStart() { return this.items.length > 0 && this.items.every((i) => i.name.trim()) && (!!this.subjectId || !!this.subjectName.trim()); }
+    private allItems() { return this.doctors.flatMap((d) => d.items.map((it) => ({ d, it }))); }
+    canStart() {
+        const all = this.allItems();
+        return this.yearId != null && !!this.subject.trim() && this.subject.trim().length <= MAX_TITLE && all.length > 0 && all.every((x) => x.it.name.trim())
+            && this.doctors.every((d) => d.name.trim() && d.name.trim().length <= MAX_TITLE);
+    }
 
     private mimeOf(f: File) { const n = f.name.toLowerCase(); return n.endsWith(".pdf") ? "application/pdf" : n.endsWith(".png") ? "image/png" : n.endsWith(".webp") ? "image/webp" : /\.jpe?g$/.test(n) ? "image/jpeg" : "text/plain"; }
 
@@ -229,20 +256,23 @@ export class McqImportComponent implements OnDestroy {
         try {
             localStorage.setItem("mcq_import_settings", JSON.stringify({ instructions: this.instructions, autoPublish: this.autoPublish, publishThreshold: this.publishThreshold }));
             this.sendMsg = "Creating the job…";
+            const m = this.matchedSubject(); const all = this.allItems();
             const { id } = await this.call("POST", "/pipeline/mcq-jobs", {
-                subjectId: this.subjectId || undefined, subjectName: this.subjectId ? undefined : this.subjectName.trim(),
+                subjectId: m?.id, subjectName: m ? undefined : this.subject.trim(),
+                yearId: this.yearId, yearTitle: this.years.find((y) => y.id === this.yearId)?.title,
                 instructions: this.instructions, autoPublish: this.autoPublish, publishThreshold: this.publishThreshold,
-                files: this.items.map((i) => ({ id: i.id, name: i.name.trim(), fileName: i.file.name, size: i.file.size })),
+                doctors: this.doctors.map((d) => ({ id: d.id, name: d.name.trim(), files: d.items.map((i) => ({ id: i.id, name: i.name.trim(), fileName: i.file.name, size: i.file.size })) })),
+                files: all.map(({ d, it }) => ({ id: it.id, name: it.name.trim(), fileName: it.file.name, size: it.file.size, doctorId: d.id, doctor: d.name.trim() })),
             });
             let n = 0;
-            for (const it of this.items) {
-                this.sendMsg = `Uploading ${++n}/${this.items.length}: ${it.name}`;
+            for (const { it } of all) {
+                this.sendMsg = `Uploading ${++n}/${all.length}: ${it.name}`;
                 const fd = new FormData(); fd.append("file", new Blob([it.file], { type: this.mimeOf(it.file) }), it.file.name);
                 const r = await fetch(`${ENV.BASE_URL}/pipeline/jobs/${id}/files/${it.id}`, { method: "POST", headers: this.h(false), body: fd });
-                if (!r.ok) { let m = ""; try { m = (await r.json())?.message ?? ""; } catch {} throw new Error(`Upload of "${it.name}" failed (${r.status}) ${m}. The job #${id} was not started.`); }
+                if (!r.ok) { let m2 = ""; try { m2 = (await r.json())?.message ?? ""; } catch {} throw new Error(`Upload of "${it.name}" failed (${r.status}) ${m2}. The job #${id} was not started.`); }
             }
             await this.call("POST", `/pipeline/jobs/${id}/start`, this.runAt ? { runAt: new Date(this.runAt).getTime() } : {});
-            this.runAt = ""; this.items = []; this.zipMsg = ""; this.loadSubjects();
+            this.runAt = ""; this.doctors = []; this.subject = ""; this.loadSubjects();
             this.refresh();
         } catch (e: any) { this.error = String(e?.message || e); }
         this.sending = false;
