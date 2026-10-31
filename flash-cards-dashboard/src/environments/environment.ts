@@ -1,3 +1,3 @@
 export const ENV = {
-    BASE_URL: "https://three815-backend.onrender.com",
+    BASE_URL: "https://three815-dash.onrender.com",
 };
