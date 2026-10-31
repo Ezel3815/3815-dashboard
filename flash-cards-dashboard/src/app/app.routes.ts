@@ -20,11 +20,17 @@ import { AutoImportComponent } from "../pages/auto-import/auto-import.component"
 import { AutoPolishComponent } from "../pages/auto-polish/auto-polish.component";
 import { PipelineComponent } from "../pages/pipeline/pipeline.component";
 import { SubjectsComponent } from "../pages/subjects/subjects.component";
+import { McqImportComponent } from "../pages/mcq-import/mcq-import.component";
 
 export const routes: Routes = [
     {
         path: "restore-images",
         component: RestoreImagesComponent,
+        canActivate: [AuthGuard],
+    },
+    {
+        path: "mcq-import",
+        component: McqImportComponent,
         canActivate: [AuthGuard],
     },
     {
