@@ -48,6 +48,7 @@ export class NavComponent {
         { path: "subjects", title: "Subjects" },
         { path: "codes", title: "Codes" },
         { path: "restore-images", title: "Restore images" },
+        { path: "mcq-import", title: "MCQ import (zip, on server)" },
         { path: "pipeline", title: "Pipeline (cards + polish + pictures, on server)" },
         { path: "auto-import", title: "Auto Import (full automation)" },
         { path: "auto-polish", title: "Auto Polish (review + pictures)" },
