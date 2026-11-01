@@ -2,6 +2,7 @@ import { Component } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { MatProgressSpinnerModule } from "@angular/material/progress-spinner";
+import { RouterLink } from "@angular/router";
 import { ENV } from "../../environments/environment";
 import { AuthService } from "../../services/http-services/auth.service";
 import { cleanCardHtml } from "../../utils/card-html";
@@ -31,7 +32,7 @@ const BG_PATHS = [undefined, `https://cdn.jsdelivr.net/npm/@imgly/background-rem
 @Component({
     selector: "app-auto-polish",
     standalone: true,
-    imports: [CommonModule, FormsModule, MatProgressSpinnerModule, KeyPanelComponent],
+    imports: [CommonModule, FormsModule, MatProgressSpinnerModule, RouterLink, KeyPanelComponent],
     template: `
         <app-key-panel [pool]="pool"></app-key-panel>
 
@@ -40,10 +41,10 @@ const BG_PATHS = [undefined, `https://cdn.jsdelivr.net/npm/@imgly/background-rem
                 <span class="small">Pick a year, subject, doctor or lecture, then press “+ Add” to build a list. Every lecture deck inside each item is checked.</span></div>
             <div class="bar">
                 <label>Search
-                    <input [(ngModel)]="search" placeholder="type to filter…" dir="auto" style="width:180px" />
+                    <input [(ngModel)]="search" placeholder="type to filter…" dir="auto" style="width:180px;max-width:100%" />
                 </label>
                 <label>Where
-                    <select [(ngModel)]="nodeId" style="min-width:320px" dir="auto">
+                    <select [(ngModel)]="nodeId" style="min-width:min(320px,100%);max-width:100%" dir="auto">
                         <option [ngValue]="null">Choose…</option>
                         @for (n of filtered(); track n.id) {
                             <option [ngValue]="n.id">{{ done.has(n.id) ? '✓ ' : '' }}{{ n.path }} ({{ n.cardDecks.length }} lecture decks)</option>
@@ -67,10 +68,30 @@ const BG_PATHS = [undefined, `https://cdn.jsdelivr.net/npm/@imgly/background-rem
                 <label class="check"><input type="checkbox" [(ngModel)]="optDups" /> Find duplicates</label>
                 <label class="check"><input type="checkbox" [(ngModel)]="optImages" /> Pictures (decide, find, judge)</label>
                 <label class="check"><input type="checkbox" [(ngModel)]="optBg" /> Remove picture background</label>
+                <label>Cards that get a picture
+                    <select [(ngModel)]="pictureMode" [disabled]="!optImages">
+                        <option value="smart">Only what the reviewer flags (few)</option>
+                        <option value="generous">Generous: re-check every card without a picture</option>
+                        <option value="all">All: try a picture for every card without one</option>
+                    </select>
+                </label>
                 <label>Pre-tick results with confidence ≥
                     <input type="number" min="50" max="100" [(ngModel)]="threshold" style="width:70px" />
                 </label>
             </div>
+        </section>
+
+        <section class="panel">
+            <div class="h"><b>Or run it on the server</b>
+                <span class="small">The server does the whole job (review, fixes, duplicates, pictures) with its own AI keys, so you can close the phone. Changes are applied automatically from the confidence below; anything less sure is left for you in the report.</span></div>
+            <div class="bar">
+                <label>Apply fixes / pictures from ≥ <input type="number" min="50" max="100" [(ngModel)]="threshold" style="width:80px" /></label>
+                <label>Add pictures from ≥ <input type="number" min="40" max="100" [(ngModel)]="pictureThreshold" style="width:80px" /></label>
+                <label>Delete only from ≥ <input type="number" min="70" max="100" [(ngModel)]="deleteThreshold" style="width:80px" /></label>
+                <button class="primary" (click)="sendToServer()" [disabled]="sending || running || (!nodeId && !picks.length)">{{ sending ? "Sending…" : "Send to the server" }}</button>
+                <a routerLink="/pipeline" class="small">Open Pipeline (jobs and reports)</a>
+            </div>
+            @if (serverMsg) { <div class="small" [class.bad]="serverBad">{{ serverMsg }}</div> }
         </section>
 
         <section class="panel run">
@@ -172,7 +193,7 @@ const BG_PATHS = [undefined, `https://cdn.jsdelivr.net/npm/@imgly/background-rem
         .applybox { flex: 1; min-width: 260px; display: flex; flex-direction: column; gap: 4px; }
         .track { height: 10px; background: #e5e7eb; border-radius: 999px; overflow: hidden; }
         .fill { height: 100%; background: #16a34a; transition: width .25s; } .fill.fail { background: #f59e0b; }
-        :host { display: block; padding: 8px 40px 40px; }
+        :host { display: block; padding: 8px 40px 40px; } @media (max-width: 700px) { :host { padding: 8px 10px 32px; } .panel { padding: 10px; } .bar label { min-width: 0; max-width: 100%; } .bar select { max-width: 100%; } }
         .panel { background: #fff; border: 1px solid var(--mk-border); border-radius: var(--mk-radius); padding: 12px 16px; margin-bottom: 14px; box-shadow: var(--mk-shadow); }
         .h { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; margin-bottom: 8px; }
         .bar { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 10px; }
@@ -205,7 +226,8 @@ export class AutoPolishComponent {
     nodes: Node[] = []; nodeId: number | null = null; search = ""; picks: number[] = []; private lastTargets: number[] = [];
     done = new Set<number>();
     srcFile: File | null = null;
-    optQuality = true; optDups = true; optImages = true; optBg = true; threshold = 85;
+    optQuality = true; optDups = true; optImages = true; optBg = true; threshold = 85; pictureThreshold = 70; deleteThreshold = 92;
+    pictureMode: "smart" | "generous" | "all" = "generous"; sending = false; serverMsg = ""; serverBad = false;
     running = false; applying = false; applyTotal = 0; applyDone = 0; applyBad = 0; applyStep = ""; banner = ""; progress = ""; log: string[] = [];
     fixes: Fix[] = []; dups: Dup[] = []; rems: Rem[] = []; imgs: Img[] = []; noPicture: string[] = [];
     private src: { base64: string; mime: string } | null = null;
@@ -383,11 +405,35 @@ ${JSON.stringify(part.map((c) => ({ id: c.id, q: plain(c.q).slice(0, 140), a: pl
                         const nq = cleanCardHtml(o.new_q), na = cleanCardHtml(o.new_a);
                         if (norm(nq) !== norm(c.q) || norm(na) !== norm(c.a)) this.fixes.push({ c: { ...c, q: c.q, a: c.a }, newQ: nq, newA: na, reason: String(o.reason ?? ""), conf, apply: false, st: "idle", msg: "" });
                     }
-                    if (this.optImages && c.noPic && o.needs_image && clamp(o.image_conf) >= 30)
+                    if (this.optImages && c.noPic && o.needs_image && clamp(o.image_conf) >= this.minImgConf())
                         needPics.push({ c, idea: String(o.image_idea ?? ""), terms: (Array.isArray(o.en_terms) ? o.en_terms : []).map(String).filter(Boolean).slice(0, 4), conf: clamp(o.image_conf) });
                 }
             }
             this.say(`${d.title}: review done, ${needPics.length} cards want a picture`);
+        }
+
+        // 2b) the reviewer judges text AND pictures at once and says "no picture" for most cards:
+        // in "generous" / "all" mode every card still without a picture gets a second, picture-only look
+        if (this.optImages && this.pictureMode !== "smart") {
+            const have = new Set(needPics.map((p) => p.c.id));
+            const rest = cards.filter((c) => !gone.has(c.id) && c.noPic && !have.has(c.id));
+            for (let s = 0; s < rest.length; s += 30) {
+                this.chk();
+                this.progress = `${d.title}: choosing pictures ${s + 1}-${Math.min(s + 30, rest.length)} of ${rest.length}`;
+                const { data } = await this.ai(this.pictureSelectPrompt(d.title, rest.slice(s, s + 30)), {
+                    type: "ARRAY", items: { type: "OBJECT", properties: {
+                        id: { type: "INTEGER" }, needs_image: { type: "BOOLEAN" }, image_conf: { type: "NUMBER" }, image_idea: { type: "STRING" }, en_terms: { type: "ARRAY", items: { type: "STRING" } },
+                    }, required: ["id", "needs_image", "image_conf", "image_idea", "en_terms"] },
+                }, { maxTokens: 8192 });
+                for (const o of Array.isArray(data) ? data : []) {
+                    const c = byId.get(o?.id); if (!c || gone.has(c.id) || have.has(c.id) || !o.needs_image || clamp(o.image_conf) < this.minImgConf()) continue;
+                    const terms = (Array.isArray(o.en_terms) ? o.en_terms : []).map(String).filter(Boolean).slice(0, 4);
+                    if (!terms.length && !String(o.image_idea ?? "").trim()) continue;
+                    have.add(c.id);
+                    needPics.push({ c, idea: String(o.image_idea ?? ""), terms, conf: clamp(o.image_conf) });
+                }
+            }
+            this.say(`${d.title}: picture selection (${this.pictureMode}) -> ${needPics.length} cards want a picture`);
         }
 
         // 3) pictures: search, then a vision model LOOKS at the candidates and picks (or rejects all)
@@ -397,6 +443,52 @@ ${JSON.stringify(part.map((c) => ({ id: c.id, q: plain(c.q).slice(0, 140), a: pl
             this.progress = `${d.title}: pictures ${n}/${needPics.length}`;
             try { await this.findPicture(p); } catch (e: any) { if (e instanceof PoolStopped || e instanceof PoolExhausted) throw e; this.say(`Picture search failed for card ${p.c.id}: ${String(e?.message || e)}`); }
         }
+    }
+
+    private minImgConf() { return this.pictureMode === "all" ? 0 : this.pictureMode === "generous" ? 15 : 30; }
+    private pictureSelectPrompt(title: string, part: PCard[]) {
+        const all = this.pictureMode === "all";
+        return `You are choosing which flashcards of the lecture "${title}" should get a PICTURE. None of these cards has a picture yet. Do not judge the text of the cards, only decide about pictures.
+${all
+    ? `Be as generous as possible: set "needs_image" to true for EVERY card unless nothing at all could be shown for it. For a card about a function, cause, symptom, treatment or a list, choose the closest thing that CAN be shown (the organ, structure, cell, organism, instrument, drug structure, diagram, scan, or a clinical photo of the condition).`
+    : `Be generous: set "needs_image" to true whenever a student would learn better with a picture and a picture of the subject probably exists on Wikipedia / Wikimedia Commons: anatomy and structures, organs, cells and tissues, histology, pathology and gross specimens, radiology (X-ray, CT, MRI, ultrasound), ECG/EEG traces, microbiology and organisms, parasites, clinical signs and rashes, procedures, instruments, drug / molecule structures, pathways, algorithms and graphs, and also cards about the function, cause or treatment of something that can be seen. Set it to false only for pure text facts with nothing to look at (definitions, numbers, doses, names of people, legal or ethical rules).`}
+"image_conf" is 0-100: how useful a picture would be. "image_idea" = the thing to show in a few English words. "en_terms" = 3-4 English search phrases for Wikipedia / Wikimedia Commons, most specific first, then broader (proper English medical names).
+If "needs_image" is false, leave image_idea and en_terms empty.
+Return ONLY a JSON array: [{"id":1,"needs_image":true,"image_conf":70,"image_idea":"...","en_terms":["..."]}] with one entry per card.
+
+Cards (HTML):
+${JSON.stringify(part.map((c) => ({ id: c.id, q: c.q, a: c.a })))}`;
+    }
+
+    // ---------- run on the server (keeps going when the phone is closed) ----------
+    async sendToServer() {
+        const ids = this.picks.length ? this.picks : this.nodeId != null ? [this.nodeId] : [];
+        const decks = new Map<number, { id: number; title: string }>();
+        for (const id of ids) for (const d of this.nodes.find((n) => n.id === id)?.cardDecks ?? []) decks.set(d.id, d);
+        if (!decks.size) return;
+        if (!this.optQuality && !this.optDups && !this.optImages) { this.serverBad = true; this.serverMsg = "Tick at least one check above."; return; }
+        this.sending = true; this.serverBad = false; this.serverMsg = "";
+        try {
+            const title = ids.length === 1 ? `Polish · ${this.pathOf(ids[0])}`.slice(0, 120) : `Polish · ${ids.length} items (${decks.size} lectures)`;
+            const res = await fetch(`${ENV.BASE_URL}/pipeline/polish-jobs`, {
+                method: "POST", headers: this.headers(),
+                body: JSON.stringify({ title, deckIds: [...decks.keys()], config: {
+                    threshold: this.threshold, deleteThreshold: this.deleteThreshold, pictureThreshold: this.pictureThreshold, cutout: this.optBg,
+                    optQuality: this.optQuality, optDups: this.optDups, optImages: this.optImages, pictureMode: this.pictureMode,
+                } }),
+            });
+            if (!res.ok) throw new Error(`could not create the job (${res.status})`);
+            const { id } = await res.json();
+            if (this.srcFile && decks.size === 1) { // optional lecture file: the reviewer checks facts against it
+                const fd = new FormData(); fd.append("file", this.srcFile, this.srcFile.name);
+                const up = await fetch(`${ENV.BASE_URL}/pipeline/jobs/${id}/files/d${[...decks.keys()][0]}`, { method: "POST", headers: { Authorization: `${this.auth.getToken()}` }, body: fd });
+                if (!up.ok) throw new Error(`the file upload failed (${up.status}). Job #${id} was not started.`);
+            }
+            const st = await fetch(`${ENV.BASE_URL}/pipeline/jobs/${id}/start`, { method: "POST", headers: this.headers() });
+            if (!st.ok) throw new Error(`could not start job #${id} (${st.status})`);
+            this.serverMsg = `Job #${id} is running on the server (${decks.size} lecture decks). You can close this page. Progress and the final report are in Pipeline.`;
+        } catch (e: any) { this.serverBad = true; this.serverMsg = String(e?.message || e); }
+        this.sending = false;
     }
 
     private reviewPrompt(title: string, part: PCard[], hasSrc: boolean) {
