@@ -18,6 +18,7 @@ import { AiCardImportComponent } from "../pages/ai-card-import/ai-card-import.co
 import { AiCardEditComponent } from "../pages/ai-card-edit/ai-card-edit.component";
 import { AutoImportComponent } from "../pages/auto-import/auto-import.component";
 import { AutoPolishComponent } from "../pages/auto-polish/auto-polish.component";
+import { AnalyticsComponent } from "../pages/analytics/analytics.component";
 import { PipelineComponent } from "../pages/pipeline/pipeline.component";
 import { SubjectsComponent } from "../pages/subjects/subjects.component";
 import { McqImportComponent } from "../pages/mcq-import/mcq-import.component";
@@ -36,6 +37,11 @@ export const routes: Routes = [
     {
         path: "pipeline",
         component: PipelineComponent,
+        canActivate: [AuthGuard],
+    },
+    {
+        path: "analytics",
+        component: AnalyticsComponent,
         canActivate: [AuthGuard],
     },
     {
