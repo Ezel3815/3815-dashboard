@@ -1,82 +1,165 @@
-import { Component, inject } from "@angular/core";
-import { BreakpointObserver, Breakpoints } from "@angular/cdk/layout";
-import { AsyncPipe, CommonModule } from "@angular/common";
-import { MatToolbarModule } from "@angular/material/toolbar";
-import { MatButtonModule } from "@angular/material/button";
-import { MatSidenavContent, MatSidenavModule } from "@angular/material/sidenav";
-import { MatListModule } from "@angular/material/list";
-import { MatIconModule } from "@angular/material/icon";
-import { Observable } from "rxjs";
-import { map, shareReplay } from "rxjs/operators";
-import {
-    ActivatedRoute,
-    Router,
-    RouterModule,
-    UrlSegment,
-} from "@angular/router";
-import { TranslatePipe } from "../../pipes/translate.pipe";
-import { KeepAliveRouteReuseStrategy } from "../../app/keep-alive.strategy";
+import { Routes } from "@angular/router"; 
+import { CrudPageComponent } from "../components/crud-page/crud-page.component";
+import { ConfigurableFocusTrap } from "@angular/cdk/a11y";
+import { BaseCrudConfig } from "../cruds-configs/base-crud-config.model";
+import { MembersCrudConfig } from "../cruds-configs/members.crud-config";
+import { EducationalLevelsCrudConfig } from "../cruds-configs/educational-levels.crud-config";
+import { TeachersCrudConfig } from "../cruds-configs/teachers.crud-config";
+import { MarksCrudConfig } from "../cruds-configs/marks.crud-config";
+import { SchoolClassesCrudConfig } from "../cruds-configs/school-classes.crud-config";
+import { StudentsCheckInsService } from "../services/http-services/students-check-ins.service";
+import { LoginComponent } from "../pages/login/login.component";
+import { AuthGuard, LoggedInAuthGuard } from "./authGuard.service";
+import { UsersCrudConfig } from "../cruds-configs/users.crud-config";
+import { DecksCrudConfig } from "../cruds-configs/decks.crud-config";
+import { CodesCrudConfig } from "../cruds-configs/codes.crud-config";
+import { RestoreImagesComponent } from "../pages/restore-images/restore-images.component";
+import { AiCardImportComponent } from "../pages/ai-card-import/ai-card-import.component";
+import { AiCardEditComponent } from "../pages/ai-card-edit/ai-card-edit.component";
+import { AutoImportComponent } from "../pages/auto-import/auto-import.component";
+import { AutoPolishComponent } from "../pages/auto-polish/auto-polish.component";
+import { AnalyticsComponent } from "../pages/analytics/analytics.component";
+import { PipelineComponent } from "../pages/pipeline/pipeline.component";
+import { SubjectsComponent } from "../pages/subjects/subjects.component";
+import { McqImportComponent } from "../pages/mcq-import/mcq-import.component";
 
-@Component({
-    selector: "app-nav",
-    templateUrl: "./nav.component.html",
-    styleUrl: "./nav.component.scss",
-    standalone: true,
-    imports: [
-        MatToolbarModule,
-        MatButtonModule,
-        MatSidenavModule,
-        MatListModule,
-        MatIconModule,
-        CommonModule,
-        RouterModule,
-        AsyncPipe,
-        TranslatePipe,
-    ],
-})
-export class NavComponent {
-    title: string = "Flash Cards";
-    constructor(
-        private router: Router,
-        private keepAlive: KeepAliveRouteReuseStrategy,
-    ) {}
-    private breakpointObserver = inject(BreakpointObserver);
-
-    menuItems = [
-        { path: "users", title: "Users" },
-        { path: "decks", title: "Decks" },
-        { path: "subjects", title: "Subjects" },
-        { path: "codes", title: "Codes" },
-        { path: "restore-images", title: "Restore images" },
-        { path: "mcq-import", title: "MCQ import (zip, on server)" },
-        { path: "pipeline", title: "Pipeline (cards + polish + pictures, on server)" },
-        { path: "auto-import", title: "Auto Import (full automation)" },
-        { path: "auto-polish", title: "Auto Polish (review + pictures)" },
-        { path: "ai-cards", title: "AI Card Import" },
-        { path: "ai-cards-edit", title: "AI Card Edit" },
-    ];
-
-    isHandset$: Observable<boolean> = this.breakpointObserver
-        .observe(Breakpoints.Handset)
-        .pipe(
-            map((result) => result.matches),
-            shareReplay(),
-        );
-
-    scrollTo(content: MatSidenavContent, where: "top" | "bottom") {
-        const el = content.getElementRef().nativeElement as HTMLElement;
-        el.scrollTo({
-            top: where === "top" ? 0 : el.scrollHeight,
-            behavior: "smooth",
-        });
-    }
-
-    isAuth() {
-        return this.router.url.includes("auth");
-    }
-    logOut() {
-        localStorage.removeItem("auth_token");
-        this.keepAlive.clear();
-        this.router.navigate(["/auth/login"]);
-    }
-}
+export const routes: Routes = [
+    {
+        path: "restore-images",
+        component: RestoreImagesComponent,
+        canActivate: [AuthGuard],
+    },
+    {
+        path: "mcq-import",
+        component: McqImportComponent,
+        canActivate: [AuthGuard],
+    },
+    {
+        path: "pipeline",
+        component: PipelineComponent,
+        canActivate: [AuthGuard],
+    },
+    {
+        path: "analytics",
+        component: AnalyticsComponent,
+        canActivate: [AuthGuard],
+    },
+    {
+        path: "auto-polish",
+        component: AutoPolishComponent,
+        canActivate: [AuthGuard],
+    },
+    {
+        path: "auto-import",
+        component: AutoImportComponent,
+        canActivate: [AuthGuard],
+    },
+    {
+        path: "ai-cards",
+        component: AiCardImportComponent,
+        canActivate: [AuthGuard],
+    },
+    {
+        path: "ai-cards-edit",
+        component: AiCardEditComponent,
+        canActivate: [AuthGuard],
+    },
+    {
+        path: "subjects",
+        component: SubjectsComponent,
+        canActivate: [AuthGuard],
+    },
+    {
+        path: "auth/login",
+        canActivate: [LoggedInAuthGuard],
+        component: LoginComponent,
+    },
+    {
+        path: "members",
+        component: CrudPageComponent,
+        canActivate: [AuthGuard],
+        providers: [
+            {
+                provide: BaseCrudConfig,
+                useClass: MembersCrudConfig,
+            },
+        ],
+    },
+    {
+        path: "users",
+        component: CrudPageComponent,
+        canActivate: [AuthGuard],
+        providers: [
+            {
+                provide: BaseCrudConfig,
+                useClass: UsersCrudConfig,
+            },
+        ],
+    },
+    {
+        path: "educational-levels",
+        component: CrudPageComponent,
+        canActivate: [AuthGuard],
+        providers: [
+            {
+                provide: BaseCrudConfig,
+                useClass: EducationalLevelsCrudConfig,
+            },
+        ],
+    },
+    {
+        path: "teachers",
+        component: CrudPageComponent,
+        canActivate: [AuthGuard],
+        providers: [
+            {
+                provide: BaseCrudConfig,
+                useClass: TeachersCrudConfig,
+            },
+        ],
+    },
+    {
+        path: "marks",
+        component: CrudPageComponent,
+        canActivate: [AuthGuard],
+        providers: [
+            {
+                provide: BaseCrudConfig,
+                useClass: MarksCrudConfig,
+            },
+        ],
+    },
+    {
+        path: "decks",
+        component: CrudPageComponent,
+        canActivate: [AuthGuard],
+        providers: [
+            {
+                provide: BaseCrudConfig,
+                useClass: DecksCrudConfig,
+            },
+        ],
+    },
+    {
+        path: "codes",
+        component: CrudPageComponent,
+        canActivate: [AuthGuard],
+        providers: [
+            {
+                provide: BaseCrudConfig,
+                useClass: CodesCrudConfig,
+            },
+        ],
+    },
+    {
+        path: "school-classes",
+        component: CrudPageComponent,
+        canActivate: [AuthGuard],
+        providers: [
+            {
+                provide: BaseCrudConfig,
+                useClass: SchoolClassesCrudConfig,
+            },
+        ],
+    },
+];
