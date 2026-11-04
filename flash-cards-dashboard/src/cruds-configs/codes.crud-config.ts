@@ -21,6 +21,7 @@ import { StudentsCheckInsService } from "../services/http-services/students-chec
 import { MarksCrudConfig } from "./marks.crud-config";
 import { CodesService } from "../services/http-services/codes.service";
 import { DecksCrudConfig } from "./decks.crud-config";
+import { DialogGenerateCodesComponent } from "../components/dialog-generate-codes/dialog-generate-codes.component";
 
 @Injectable({ providedIn: "root" })
 export class CodesCrudConfig implements BaseCrudConfig {
@@ -49,18 +50,8 @@ export class CodesCrudConfig implements BaseCrudConfig {
 
     filters: Form = {};
 
-    extraButtons = [
-        {
-            icon: "create",
-            action: () => this.onGenerate(),
-            title: "GENERATE CODES",
-        },
-        {
-            icon: "download",
-            action: () => this.onDownloadCSV(),
-            title: "Download CODES",
-        },
-    ];
+    // Downloading now lives inside the Generate window (only the codes created there).
+    extraButtons: ControlButtonConfig[] = [];
 
     tableControls: ControlButtonConfig[] = [
         { icon: "edit_square", action: (row: any) => this.onUpdate(row) },
@@ -136,22 +127,13 @@ export class CodesCrudConfig implements BaseCrudConfig {
     }
 
     onGenerate() {
-        const dialogRef = this.dialog.open(DialogFormComponent, {
-            data: {
-                form: this.generateForm,
-                title: "Generate Codes",
-                description: "Fill the number of codes to generate and their length",
-            },
+        const dialogRef = this.dialog.open(DialogGenerateCodesComponent, {
+            data: { form: this.generateForm },
+            maxWidth: "95vw",
         });
-    
-        dialogRef.afterClosed().subscribe((formData) => {
-            if (formData) {
-                // Call your backend service to generate codes
-                // Assuming your CodesService has a generate method:
-                this.codesService.generate(formData).subscribe(() => {
-                    window.location.reload();
-                });
-            }
+
+        dialogRef.afterClosed().subscribe((changed) => {
+            if (changed) window.location.reload();
         });
     }
 
