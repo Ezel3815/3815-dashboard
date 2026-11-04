@@ -1,0 +1,42 @@
+.gen-card {
+    display: flex;
+    flex-flow: column nowrap;
+    width: 600px;
+    max-width: 100%;
+    padding: 24px 20px;
+    max-height: 85vh;
+    overflow-y: auto;
+    box-sizing: border-box;
+}
+mat-card-content {
+    display: flex;
+    flex-flow: column nowrap;
+}
+.error {
+    color: #b3261e;
+    margin: 8px 0;
+}
+.created {
+    margin-top: 12px;
+    .created-head { margin-bottom: 6px; }
+    .created-list {
+        max-height: 200px;
+        overflow-y: auto;
+        border: 1px solid rgba(128, 128, 128, 0.35);
+        border-radius: 8px;
+        padding: 6px 10px;
+    }
+    .created-row {
+        display: flex;
+        gap: 12px;
+        padding: 3px 0;
+        .code { font-family: monospace; font-weight: 600; }
+        .decks { opacity: 0.7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    }
+}
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 16px;
+}
