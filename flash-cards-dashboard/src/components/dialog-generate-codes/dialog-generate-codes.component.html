@@ -1,0 +1,47 @@
+<mat-card class="gen-card">
+    <mat-card-header>
+        <mat-card-title>Generate Codes</mat-card-title>
+        <mat-card-subtitle
+            >Create codes, then download only the ones you created
+            here.</mat-card-subtitle
+        >
+    </mat-card-header>
+
+    <mat-card-content>
+        <app-form [formGroup]="formGroup" [form]="data.form"></app-form>
+
+        <div class="error" *ngIf="error">{{ error }}</div>
+
+        <div class="created" *ngIf="created.length">
+            <div class="created-head">
+                Created in this window: <b>{{ created.length }}</b>
+            </div>
+            <div class="created-list">
+                <div class="created-row" *ngFor="let c of created">
+                    <span class="code">{{ c.code }}</span>
+                    <span class="decks">{{ c.decks }}</span>
+                </div>
+            </div>
+        </div>
+    </mat-card-content>
+
+    <mat-card-actions class="actions">
+        <button
+            mat-flat-button
+            color="primary"
+            (click)="generate()"
+            [disabled]="busy || !formGroup.valid"
+        >
+            {{ busy ? "Generating…" : created.length ? "Generate more" : "Generate" }}
+        </button>
+        <button
+            mat-stroked-button
+            (click)="download()"
+            [disabled]="!created.length"
+        >
+            <mat-icon>download</mat-icon>
+            Download{{ created.length ? " (" + created.length + ")" : "" }}
+        </button>
+        <button mat-button (click)="close()">Close</button>
+    </mat-card-actions>
+</mat-card>
