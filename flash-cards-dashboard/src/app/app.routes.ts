@@ -24,6 +24,7 @@ import { SubjectsComponent } from "../pages/subjects/subjects.component";
 import { McqImportComponent } from "../pages/mcq-import/mcq-import.component";
 
 export const routes: Routes = [
+    { path: "", pathMatch: "full", redirectTo: "users" },
     {
         path: "restore-images",
         component: RestoreImagesComponent,
@@ -162,4 +163,5 @@ export const routes: Routes = [
             },
         ],
     },
+    { path: "**", redirectTo: "users" },
 ];
