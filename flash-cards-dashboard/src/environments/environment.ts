@@ -31,6 +31,21 @@ async function ping(base: string, ms: number): Promise<boolean> {
  * 3) If none answers (all asleep), take whichever wakes up first, waiting up to 75 seconds.
  */
 export async function selectServer(): Promise<void> {
+    const bar = showStatus("Connecting to the server… a sleeping server can take up to a minute to wake.");
+    try { await choose(bar); } finally { bar?.remove(); }
+}
+
+function showStatus(text: string): HTMLElement | null {
+    try {
+        const el = document.createElement("div");
+        el.textContent = text;
+        el.style.cssText = "position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;font:16px sans-serif;background:#fff;color:#334155;z-index:99999";
+        document.body.appendChild(el);
+        return el;
+    } catch { return null; }
+}
+
+async function choose(bar: HTMLElement | null): Promise<void> {
     try {
         const forced = new URLSearchParams(location.search).get("api");
         if (forced === "reset") localStorage.removeItem("api_base_url");
@@ -46,6 +61,7 @@ export async function selectServer(): Promise<void> {
     const first = quick.findIndex(Boolean);
     if (first >= 0) { ENV.BASE_URL = SERVERS[first]; console.log("[server] using:", ENV.BASE_URL); return; }
 
+    if (bar) bar.textContent = "No server answered yet. Waiting for one to wake up… (up to 75 seconds)";
     try {
         ENV.BASE_URL = await Promise.any(SERVERS.map(async (s) => { if (await ping(s, 75000)) return s; throw new Error("down"); }));
         console.log("[server] woke up:", ENV.BASE_URL);
