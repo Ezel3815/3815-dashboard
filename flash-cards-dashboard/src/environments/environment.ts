@@ -1,3 +1,56 @@
+// Backend servers, in order of preference. The dashboard uses the first one that answers,
+// so if one is suspended / down it works on the next. ALL of them must use the SAME database.
+// Add another server by putting its address on its own line below.
+export const SERVERS: string[] = [
+    "https://three815-backend.onrender.com",
+    "https://mozaik-backend-e981d.containers.snapdeploy.app",
+    "https://three815-dash.onrender.com", // suspended by Render: skipped automatically while it is down
+];
+
 export const ENV = {
-    BASE_URL: "https://three815-dash.onrender.com",
+    // Set at start-up by selectServer(); every request reads it when it is sent.
+    BASE_URL: SERVERS[0],
 };
+
+// A server counts as alive when it answers with anything below 500. A suspended Render
+// service answers 503, a sleeping one answers after about a minute, a dead one never answers.
+async function ping(base: string, ms: number): Promise<boolean> {
+    try {
+        const r = await fetch(base + "/", { signal: AbortSignal.timeout(ms), cache: "no-store" });
+        return r.status < 500;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Picks the server to use before the app starts.
+ * 1) Open the dashboard once with ?api=https://some-server to force that server (remembered on this device;
+ *    ?api=reset forgets it).
+ * 2) Otherwise ask every server at once and take the first one in the list that answers within 8 seconds.
+ * 3) If none answers (all asleep), take whichever wakes up first, waiting up to 75 seconds.
+ */
+export async function selectServer(): Promise<void> {
+    try {
+        const forced = new URLSearchParams(location.search).get("api");
+        if (forced === "reset") localStorage.removeItem("api_base_url");
+        else if (forced && /^https?:\/\//i.test(forced)) localStorage.setItem("api_base_url", forced.replace(/\/+$/, ""));
+    } catch {}
+    let pinned: string | null = null;
+    try { pinned = localStorage.getItem("api_base_url"); } catch {}
+    if (pinned) { ENV.BASE_URL = pinned; console.log("[server] pinned:", pinned); return; }
+
+    if (SERVERS.length < 2) { ENV.BASE_URL = SERVERS[0]; return; }
+
+    const quick = await Promise.all(SERVERS.map((s) => ping(s, 8000)));
+    const first = quick.findIndex(Boolean);
+    if (first >= 0) { ENV.BASE_URL = SERVERS[first]; console.log("[server] using:", ENV.BASE_URL); return; }
+
+    try {
+        ENV.BASE_URL = await Promise.any(SERVERS.map(async (s) => { if (await ping(s, 75000)) return s; throw new Error("down"); }));
+        console.log("[server] woke up:", ENV.BASE_URL);
+    } catch {
+        ENV.BASE_URL = SERVERS[0]; // nothing answers: keep the first so the usual error is shown
+        console.warn("[server] no server answered");
+    }
+}
