@@ -5,6 +5,7 @@ import { MatDialog } from "@angular/material/dialog";
 import { ENV } from "../../environments/environment";
 import { Observable, firstValueFrom } from "rxjs";
 import { ObjectToHttpParams } from "../../utils/http.utils";
+import { DecksService } from "./decks.service";
 
 @Injectable({ providedIn: "root" })
 export class CodesService {
@@ -23,6 +24,33 @@ export class CodesService {
 
     create(data: any): Observable<any> {
         return this._httpClient.post(`${this.URL}/`, data);
+    }
+
+    /**
+     * VIP code: ONE code linked to every admin deck that exists right now
+     * (a snapshot, so decks created later are not included) and limited to
+     * `maxUses` students. The limit is sent as `max_uses` and must be enforced
+     * by the backend when a student redeems the code.
+     */
+    async createVip(
+        code: string,
+        maxUses: number,
+    ): Promise<{ code: string; decks: number }> {
+        const decks = await new DecksService(this._httpClient).readAll();
+        const ids = decks.map((d: any) => d.id);
+        if (!ids.length) throw new Error("There are no decks to link.");
+        const finalCode = code.trim() || this.randomCode(10);
+        await firstValueFrom(
+            this.create({ code: finalCode, decks_ids: ids, max_uses: maxUses }),
+        );
+        return { code: finalCode, decks: ids.length };
+    }
+
+    private randomCode(len: number): string {
+        const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no look-alike characters
+        const buf = new Uint32Array(len);
+        crypto.getRandomValues(buf);
+        return Array.from(buf, (n) => chars[n % chars.length]).join("");
     }
 
     generate(data: any): Observable<any> {
