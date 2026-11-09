@@ -37,6 +37,17 @@ export class CodesCrudConfig implements BaseCrudConfig {
         { title: "Code", key: "code", type: ColumnType.STRING },
         { title: "Created At", key: "created_at", type: ColumnType.DATE },
         {
+            title: "Uses",
+            key: "uses",
+            // shows e.g. "37 / 1000" once the backend reports usage; blank for normal codes
+            factory: (row: any) => {
+                if (row?.max_uses == null) return "";
+                const used = row.used_count ?? row.uses_count ?? row.uses ?? 0;
+                return `${used} / ${row.max_uses}`;
+            },
+            type: ColumnType.STRING,
+        },
+        {
             title: "Decks",
             key: "decks_ids",
             factory: (row: any) => {
@@ -51,7 +62,13 @@ export class CodesCrudConfig implements BaseCrudConfig {
     filters: Form = {};
 
     // Downloading now lives inside the Generate window (only the codes created there).
-    extraButtons: ControlButtonConfig[] = [];
+    extraButtons: ControlButtonConfig[] = [
+        {
+            title: "VIP code",
+            icon: "workspace_premium",
+            action: () => this.onCreateVip(),
+        },
+    ];
 
     tableControls: ControlButtonConfig[] = [
         { icon: "edit_square", action: (row: any) => this.onUpdate(row) },
@@ -109,6 +126,54 @@ export class CodesCrudConfig implements BaseCrudConfig {
     onCreate() {
         // One window for creating codes: length + count + deck(s)
         this.onGenerate();
+    }
+
+    // One VIP code: opens every deck that exists today (not future ones), max N students.
+    onCreateVip() {
+        const form: Form = {
+            code: {
+                title: "Code (leave empty to generate one)",
+                type: FieldType.STRING,
+            },
+            max_uses: {
+                title: "Number of students who can use it",
+                type: FieldType.NUMBER,
+                default: 1000,
+                validators: [Validators.required, Validators.min(1)],
+            },
+        };
+        const dialogRef = this.dialog.open(DialogFormComponent, {
+            data: {
+                title: "Create VIP code",
+                description:
+                    "One code that opens ALL decks that exist right now. Decks you create later are not included. " +
+                    "After the chosen number of students, the code stops working.",
+                form,
+            },
+        });
+        dialogRef.afterClosed().subscribe(async (data) => {
+            if (!data) return;
+            const max = Math.floor(Number(data.max_uses) || 1000);
+            try {
+                const r = await this.codesService.createVip(data.code ?? "", max);
+                const ref = this.dialog.open(DialogConfirmationComponent, {
+                    data: {
+                        title: "VIP code created",
+                        description: `Code: ${r.code}  |  ${r.decks} decks  |  max ${max} students. Copy it now (already copied to your clipboard).`,
+                    },
+                });
+                try { await navigator.clipboard.writeText(r.code); } catch {}
+                ref.afterClosed().subscribe(() => window.location.reload());
+            } catch (e: any) {
+                const msg = e?.error?.detail ?? e?.message ?? "Failed";
+                this.dialog.open(DialogConfirmationComponent, {
+                    data: {
+                        title: "Could not create the VIP code",
+                        description: typeof msg === "string" ? msg : JSON.stringify(msg),
+                    },
+                });
+            }
+        });
     }
 
     onCreateSingle() {
