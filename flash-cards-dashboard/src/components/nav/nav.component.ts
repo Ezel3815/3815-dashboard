@@ -55,6 +55,7 @@ export class NavComponent {
         { path: "auto-polish", title: "Auto Polish (review + pictures)" },
         { path: "ai-cards", title: "AI Card Import" },
         { path: "ai-cards-edit", title: "AI Card Edit" },
+        { path: "ai-cards-fix", title: "AI Fix a Card (find by year + request)" },
     ];
 
     isHandset$: Observable<boolean> = this.breakpointObserver
