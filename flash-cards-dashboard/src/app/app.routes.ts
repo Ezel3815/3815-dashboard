@@ -16,6 +16,7 @@ import { CodesCrudConfig } from "../cruds-configs/codes.crud-config";
 import { RestoreImagesComponent } from "../pages/restore-images/restore-images.component";
 import { AiCardImportComponent } from "../pages/ai-card-import/ai-card-import.component";
 import { AiCardEditComponent } from "../pages/ai-card-edit/ai-card-edit.component";
+import { AiCardFixComponent } from "../pages/ai-card-fix/ai-card-fix.component";
 import { AutoImportComponent } from "../pages/auto-import/auto-import.component";
 import { AutoPolishComponent } from "../pages/auto-polish/auto-polish.component";
 import { AnalyticsComponent } from "../pages/analytics/analytics.component";
@@ -63,6 +64,11 @@ export const routes: Routes = [
     {
         path: "ai-cards-edit",
         component: AiCardEditComponent,
+        canActivate: [AuthGuard],
+    },
+    {
+        path: "ai-cards-fix",
+        component: AiCardFixComponent,
         canActivate: [AuthGuard],
     },
     {
