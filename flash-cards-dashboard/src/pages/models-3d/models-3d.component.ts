@@ -71,11 +71,11 @@ const VIEWER_JS = "https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/mode
                         </label>
                         <input #pick type="file" accept=".glb,model/gltf-binary" hidden (change)="onFile($event); pick.value = ''" />
                         <button (click)="pick.click()" [disabled]="busy">Upload .glb…</button>
-                        @if (used().length) {
-                            <label>or reuse one
-                                <select (change)="reuse($any($event.target).value)">
+                        @if (library.length) {
+                            <label>or choose from the library
+                                <select (change)="fromLibrary($any($event.target).value)">
                                     <option value="">choose…</option>
-                                    @for (u of used(); track u) { <option [value]="u">{{ short(u) }}</option> }
+                                    @for (m of library; track m.id) { <option [value]="m.id">{{ m.category ? m.category + ' · ' : '' }}{{ m.name }}</option> }
                                 </select>
                             </label>
                         }
@@ -137,12 +137,14 @@ export class Models3dComponent {
     previewUrl = "";
     private pendingFile: File | null = null; // chosen but not uploaded yet
     private chosenUrl = ""; // an already-stored model or a pasted link
+    library: { id: number; name: string; category: string; file_name: string; url: string }[] = [];
     busy = false;
     status = "";
     error = "";
 
     constructor(private http: HttpClient, private auth: AuthService) {
         this.loadDecks();
+        fetch(`${ENV.BASE_URL}/models3d`, { headers: this.headers() }).then((r) => (r.ok ? r.json() : [])).then((j) => (this.library = j)).catch(() => {});
         if (!document.querySelector(`script[src="${VIEWER_JS}"]`)) {
             const s = document.createElement("script");
             s.type = "module";
@@ -222,6 +224,12 @@ export class Models3dComponent {
         this.pendingFile = f; this.chosenUrl = "";
         if (this.previewUrl.startsWith("blob:")) URL.revokeObjectURL(this.previewUrl);
         this.previewUrl = URL.createObjectURL(f);
+    }
+
+    fromLibrary(id: string) {
+        const m = this.library.find((x) => String(x.id) === id);
+        if (!m) return;
+        this.pendingFile = null; this.chosenUrl = m.file_name; this.previewUrl = m.url;
     }
 
     reuse(u: string) { if (!u) return; this.pendingFile = null; this.chosenUrl = u; this.previewUrl = u; }
