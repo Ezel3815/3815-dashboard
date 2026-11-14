@@ -47,7 +47,7 @@ export class NavComponent {
         { path: "decks", title: "Decks" },
         { path: "subjects", title: "Subjects" },
         { path: "codes", title: "Codes" },
-        { path: "spin-photos", title: "360° photos (anatomy)" },
+        { path: "models-3d", title: "3D models (anatomy)" },
         { path: "restore-images", title: "Restore images" },
         { path: "mcq-import", title: "MCQ import (zip, on server)" },
         { path: "analytics", title: "Analytics (retention + usage)" },
