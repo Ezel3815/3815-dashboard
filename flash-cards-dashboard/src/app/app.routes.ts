@@ -22,11 +22,17 @@ import { AutoPolishComponent } from "../pages/auto-polish/auto-polish.component"
 import { AnalyticsComponent } from "../pages/analytics/analytics.component";
 import { PipelineComponent } from "../pages/pipeline/pipeline.component";
 import { SubjectsComponent } from "../pages/subjects/subjects.component";
+import { ModelsLibraryComponent } from "../pages/models-library/models-library.component";
 import { Models3dComponent } from "../pages/models-3d/models-3d.component";
 import { McqImportComponent } from "../pages/mcq-import/mcq-import.component";
 
 export const routes: Routes = [
     { path: "", pathMatch: "full", redirectTo: "users" },
+    {
+        path: "models-library",
+        component: ModelsLibraryComponent,
+        canActivate: [AuthGuard],
+    },
     {
         path: "models-3d",
         component: Models3dComponent,
