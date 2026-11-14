@@ -22,10 +22,16 @@ import { AutoPolishComponent } from "../pages/auto-polish/auto-polish.component"
 import { AnalyticsComponent } from "../pages/analytics/analytics.component";
 import { PipelineComponent } from "../pages/pipeline/pipeline.component";
 import { SubjectsComponent } from "../pages/subjects/subjects.component";
+import { SpinPhotosComponent } from "../pages/spin-photos/spin-photos.component";
 import { McqImportComponent } from "../pages/mcq-import/mcq-import.component";
 
 export const routes: Routes = [
     { path: "", pathMatch: "full", redirectTo: "users" },
+    {
+        path: "spin-photos",
+        component: SpinPhotosComponent,
+        canActivate: [AuthGuard],
+    },
     {
         path: "restore-images",
         component: RestoreImagesComponent,
