@@ -116,6 +116,10 @@ const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 60;
                 <input type="color" [(ngModel)]="hiColor" [disabled]="!colorize" style="width:52px;height:34px;padding:0" />
                 <label class="check"><input type="checkbox" [(ngModel)]="polishWithFile" /> Reviewer checks cards against the lecture file</label>
                 <label class="check"><input type="checkbox" [(ngModel)]="cutout" /> Remove plain white picture backgrounds</label>
+                <label class="check"><input type="checkbox" [(ngModel)]="use3d" /> Use 3D models from the library (before searching pictures)</label>
+                <label class="check"><input type="checkbox" [(ngModel)]="replacePhotos" [disabled]="!use3d" /> Also add a model to cards that already have a picture</label>
+                <label>3D model shows on the
+                    <select [(ngModel)]="modelSide" [disabled]="!use3d"><option value="back">back (with the answer)</option><option value="front">front (with the question)</option></select></label>
                 <label class="check"><input type="checkbox" [(ngModel)]="hideNew" /> Hide new folders until everything is finished</label>
             </div>
             <div class="bar">
@@ -162,6 +166,7 @@ const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 60;
                         <div><b>{{ report.totals.cards }}</b>cards now</div>
                         <div><b>{{ report.totals.fixed }}</b>fixed</div>
                         <div><b>{{ report.totals.deleted }}</b>deleted</div>
+                        <div><b>{{ report.totals.models || 0 }}</b>3D models</div>
                         <div><b>{{ report.totals.pictures }}</b>pictures</div>
                         <div><b>{{ report.totals.attention }}</b>need you</div>
                     </div>
@@ -173,12 +178,14 @@ const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 60;
                     }
                     @for (l of report.lectures; track $index) {
                         <details class="lec" [open]="l.error || l.lowConf?.length">
-                            <summary><b dir="auto">{{ l.doctor }} › {{ l.name }}</b> — {{ l.status }} · {{ l.cards }} cards · {{ l.fixes?.length || 0 }} fixed · {{ l.deleted?.length || 0 }} deleted · {{ l.pictures?.length || 0 }} pictures · {{ l.lowConf?.length || 0 }} for you</summary>
+                            <summary><b dir="auto">{{ l.doctor }} › {{ l.name }}</b> — {{ l.status }} · {{ l.cards }} cards · {{ l.fixes?.length || 0 }} fixed · {{ l.deleted?.length || 0 }} deleted · {{ l.models?.length || 0 }} 3D models · {{ l.pictures?.length || 0 }} pictures · {{ l.lowConf?.length || 0 }} for you</summary>
                             @if (l.error) { <div class="bad">{{ l.error }}</div> }
                             @if (l.fixes?.length) { <h4>Fixed</h4>
                                 @for (x of l.fixes; track x.id) { <div class="item" dir="auto"><s>{{ x.q }} → {{ x.a }}</s><br>{{ x.newQ }} → {{ x.newA }}<br><span class="small">{{ x.reason }} ({{ x.conf }}%)</span></div> } }
                             @if (l.deleted?.length) { <h4>Deleted (text kept here)</h4>
                                 @for (x of l.deleted; track x.id) { <div class="item" dir="auto">{{ x.q }} → {{ x.a }}<br><span class="small">{{ x.kind }}: {{ x.reason }} ({{ x.conf }}%) @if (x.keptInstead) { · kept: {{ x.keptInstead.q }} }</span></div> } }
+                            @if (l.models?.length) { <h4>3D models added</h4>
+                                @for (x of l.models; track x.id) { <div class="item" dir="auto">{{ x.q }}<br><span class="small">→ {{ x.model }} ({{ x.conf }}%) · {{ x.reason }}</span></div> } }
                             @if (l.pictures?.length) { <h4>Pictures added (sources)</h4>
                                 @for (x of l.pictures; track x.id) { <div class="item" dir="auto">{{ x.q }}<br><span class="small">{{ x.title }} · {{ x.lic }} · <a [href]="x.src" target="_blank">source</a></span></div> } }
                             @if (l.lowConf?.length) { <h4>Needs your attention (not applied)</h4>
@@ -222,7 +229,7 @@ export class PipelineComponent implements OnDestroy {
     years: { id: number; title: string }[] = []; private roots: any[] = [];
     yearId: number | null = null; subject = ""; doctors: Doc[] = [];
     instructions = ""; cardCount: number | null = null; passes = 1; threshold = 85; deleteThreshold = 92; pictureThreshold = 70;
-    colorize = true; mainColor = "#009688"; hiColor = "#673ab7"; polishWithFile = true; cutout = true; hideNew = false;
+    colorize = true; mainColor = "#009688"; hiColor = "#673ab7"; polishWithFile = true; cutout = true; hideNew = false; use3d = true; replacePhotos = true; modelSide: 'front' | 'back' = 'back';
     sending = false; sendMsg = ""; error = "";
     keys: any[] = []; jobs: any[] = []; open: Record<number, boolean> = {}; logs: Record<number, string[]> = {};
     report: any = null; newKeys = ""; newRole = "any"; runAt = "";
@@ -370,11 +377,11 @@ export class PipelineComponent implements OnDestroy {
             this.sendMsg = "Checking the files…";
             const bad = await this.badFiles();
             if (bad) throw new Error(bad);
-            localStorage.setItem("pipeline_settings", JSON.stringify({ instructions: this.instructions, cardCount: this.cardCount, passes: this.passes, threshold: this.threshold, deleteThreshold: this.deleteThreshold, pictureThreshold: this.pictureThreshold, colorize: this.colorize, mainColor: this.mainColor, hiColor: this.hiColor, polishWithFile: this.polishWithFile, cutout: this.cutout, hideNew: this.hideNew }));
+            localStorage.setItem("pipeline_settings", JSON.stringify({ instructions: this.instructions, cardCount: this.cardCount, passes: this.passes, threshold: this.threshold, deleteThreshold: this.deleteThreshold, pictureThreshold: this.pictureThreshold, colorize: this.colorize, mainColor: this.mainColor, hiColor: this.hiColor, polishWithFile: this.polishWithFile, cutout: this.cutout, hideNew: this.hideNew, use3d: this.use3d, replacePhotos: this.replacePhotos, modelSide: this.modelSide }));
             this.sendMsg = "Creating the job…";
             const { id } = await this.post("/pipeline/jobs", {
                 title: this.subject.trim(),
-                config: { subject: this.subject.trim(), yearId: this.yearId, instructions: this.instructions, cardCount: this.cardCount, passes: this.passes, colorize: this.colorize, mainColor: this.mainColor, hiColor: this.hiColor, hideNew: this.hideNew, threshold: this.threshold, deleteThreshold: this.deleteThreshold, pictureThreshold: this.pictureThreshold, polishWithFile: this.polishWithFile, cutout: this.cutout },
+                config: { subject: this.subject.trim(), yearId: this.yearId, instructions: this.instructions, cardCount: this.cardCount, passes: this.passes, colorize: this.colorize, mainColor: this.mainColor, hiColor: this.hiColor, hideNew: this.hideNew, threshold: this.threshold, deleteThreshold: this.deleteThreshold, pictureThreshold: this.pictureThreshold, polishWithFile: this.polishWithFile, cutout: this.cutout, use3d: this.use3d, replacePhotos: this.replacePhotos, modelSide: this.modelSide },
                 doctors: this.doctors.map((d) => ({ id: d.id, name: d.name, styleText: d.styleText, lectures: d.lectures.map((l) => ({ id: l.id, name: l.name, fileName: l.file!.name, size: l.file!.size })) })),
             });
             const all = this.doctors.flatMap((d) => d.lectures); let n = 0;
