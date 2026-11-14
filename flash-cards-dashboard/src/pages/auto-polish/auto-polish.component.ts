@@ -67,6 +67,8 @@ const BG_PATHS = [undefined, `https://cdn.jsdelivr.net/npm/@imgly/background-rem
                 <label class="check"><input type="checkbox" [(ngModel)]="optQuality" /> Review card quality (fix / remove)</label>
                 <label class="check"><input type="checkbox" [(ngModel)]="optDups" /> Find duplicates</label>
                 <label class="check"><input type="checkbox" [(ngModel)]="optImages" /> Pictures (decide, find, judge)</label>
+                <label class="check"><input type="checkbox" [(ngModel)]="use3d" /> 3D models from the library (server jobs)</label>
+                <label class="check"><input type="checkbox" [(ngModel)]="replacePhotos" [disabled]="!use3d" /> also on cards that already have a picture</label>
                 <label class="check"><input type="checkbox" [(ngModel)]="optBg" /> Remove picture background</label>
                 <label>Cards that get a picture
                     <select [(ngModel)]="pictureMode" [disabled]="!optImages">
@@ -226,7 +228,7 @@ export class AutoPolishComponent {
     nodes: Node[] = []; nodeId: number | null = null; search = ""; picks: number[] = []; private lastTargets: number[] = [];
     done = new Set<number>();
     srcFile: File | null = null;
-    optQuality = true; optDups = true; optImages = true; optBg = true; threshold = 85; pictureThreshold = 70; deleteThreshold = 92;
+    optQuality = true; optDups = true; optImages = true; use3d = true; replacePhotos = true; optBg = true; threshold = 85; pictureThreshold = 70; deleteThreshold = 92;
     pictureMode: "smart" | "generous" | "all" = "generous"; sending = false; serverMsg = ""; serverBad = false;
     running = false; applying = false; applyTotal = 0; applyDone = 0; applyBad = 0; applyStep = ""; banner = ""; progress = ""; log: string[] = [];
     fixes: Fix[] = []; dups: Dup[] = []; rems: Rem[] = []; imgs: Img[] = []; noPicture: string[] = [];
@@ -466,7 +468,7 @@ ${JSON.stringify(part.map((c) => ({ id: c.id, q: c.q, a: c.a })))}`;
         const decks = new Map<number, { id: number; title: string }>();
         for (const id of ids) for (const d of this.nodes.find((n) => n.id === id)?.cardDecks ?? []) decks.set(d.id, d);
         if (!decks.size) return;
-        if (!this.optQuality && !this.optDups && !this.optImages) { this.serverBad = true; this.serverMsg = "Tick at least one check above."; return; }
+        if (!this.optQuality && !this.optDups && !this.optImages && !this.use3d) { this.serverBad = true; this.serverMsg = "Tick at least one check above."; return; }
         this.sending = true; this.serverBad = false; this.serverMsg = "";
         try {
             const title = ids.length === 1 ? `Polish · ${this.pathOf(ids[0])}`.slice(0, 120) : `Polish · ${ids.length} items (${decks.size} lectures)`;
@@ -474,7 +476,7 @@ ${JSON.stringify(part.map((c) => ({ id: c.id, q: c.q, a: c.a })))}`;
                 method: "POST", headers: this.headers(),
                 body: JSON.stringify({ title, deckIds: [...decks.keys()], config: {
                     threshold: this.threshold, deleteThreshold: this.deleteThreshold, pictureThreshold: this.pictureThreshold, cutout: this.optBg,
-                    optQuality: this.optQuality, optDups: this.optDups, optImages: this.optImages, pictureMode: this.pictureMode,
+                    optQuality: this.optQuality, optDups: this.optDups, optImages: this.optImages, pictureMode: this.pictureMode, use3d: this.use3d, replacePhotos: this.replacePhotos,
                 } }),
             });
             if (!res.ok) throw new Error(`could not create the job (${res.status})`);
