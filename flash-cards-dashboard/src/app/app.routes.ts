@@ -22,14 +22,14 @@ import { AutoPolishComponent } from "../pages/auto-polish/auto-polish.component"
 import { AnalyticsComponent } from "../pages/analytics/analytics.component";
 import { PipelineComponent } from "../pages/pipeline/pipeline.component";
 import { SubjectsComponent } from "../pages/subjects/subjects.component";
-import { SpinPhotosComponent } from "../pages/spin-photos/spin-photos.component";
+import { Models3dComponent } from "../pages/models-3d/models-3d.component";
 import { McqImportComponent } from "../pages/mcq-import/mcq-import.component";
 
 export const routes: Routes = [
     { path: "", pathMatch: "full", redirectTo: "users" },
     {
-        path: "spin-photos",
-        component: SpinPhotosComponent,
+        path: "models-3d",
+        component: Models3dComponent,
         canActivate: [AuthGuard],
     },
     {
