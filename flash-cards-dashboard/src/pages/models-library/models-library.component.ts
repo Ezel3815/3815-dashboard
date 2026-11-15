@@ -24,9 +24,9 @@ const VIEWER_JS = "https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/mode
 
         <div class="bar">
             <label>Category for the new files <input [(ngModel)]="newCategory" placeholder="e.g. Muscle" list="cats" /></label>
-            <input #pick type="file" accept=".glb,.json" multiple hidden (change)="addFiles($event); pick.value = ''" />
+            <input #pick type="file" accept=".glb,.json,.zip" multiple hidden (change)="addFiles($event); pick.value = ''" />
             <button class="go" (click)="pick.click()" [disabled]="busy">Add .glb files…</button>
-            <span class="small">Several files at once are fine. The name is taken from the file name (biceps_brachii.glb → "biceps brachii") and can be edited after. If you also select a <b>manifest.json</b>, it supplies the names, aliases and categories.</span>
+            <span class="small">You can drop the <b>.zip</b> files directly (several at once are fine), or loose .glb files. The name is taken from the file name (biceps_brachii.glb → "biceps brachii") and can be edited after. If you also select a <b>manifest.json</b>, it supplies the names, aliases and categories.</span>
         </div>
         <datalist id="cats">@for (c of categories(); track c) { <option [value]="c"></option> }</datalist>
         @if (status) { <p class="small">{{ status }}</p> }
@@ -122,10 +122,26 @@ export class ModelsLibraryComponent {
     view(m: Item) { this.cur = m; }
 
     async addFiles(ev: Event) {
-        const all = Array.from((ev.target as HTMLInputElement).files ?? []);
+        const picked = Array.from((ev.target as HTMLInputElement).files ?? []);
+        const all: File[] = [];
+        this.busy = true; this.error = ""; this.status = "Reading files…";
+        try {
+            for (const f of picked) {
+                if (!/\.zip$/i.test(f.name)) { all.push(f); continue; }
+                const JSZip = (await import("jszip")).default;
+                const zip = await JSZip.loadAsync(f);
+                for (const e of Object.values(zip.files)) {
+                    if (e.dir || !/\.(glb|json)$/i.test(e.name)) continue;
+                    const base = e.name.split("/").pop()!;
+                    all.push(new File([await e.async("blob")], base, { type: /\.glb$/i.test(base) ? "model/gltf-binary" : "application/json" }));
+                }
+            }
+        } catch { this.error = "A zip file could not be read."; }
+        this.busy = false;
         let manifest: Record<string, { name?: string; aliases?: string; category?: string }> = {};
-        const mf = all.find((f) => /\.json$/i.test(f.name));
-        if (mf) { try { manifest = JSON.parse(await mf.text()); } catch { this.error = "manifest.json could not be read; names come from the file names."; } }
+        for (const mf of all.filter((f) => /\.json$/i.test(f.name))) {
+            try { Object.assign(manifest, JSON.parse(await mf.text())); } catch { this.error = "manifest.json could not be read; names come from the file names."; }
+        }
         const have = new Set(this.items.map((m) => m.name.toLowerCase()));
         let dup = 0;
         const files = all.filter((f) => /\.glb$/i.test(f.name))
