@@ -24,9 +24,9 @@ const VIEWER_JS = "https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/mode
 
         <div class="bar">
             <label>Category for the new files <input [(ngModel)]="newCategory" placeholder="e.g. Muscle" list="cats" /></label>
-            <input #pick type="file" accept=".glb" multiple hidden (change)="addFiles($event); pick.value = ''" />
+            <input #pick type="file" accept=".glb,.json" multiple hidden (change)="addFiles($event); pick.value = ''" />
             <button class="go" (click)="pick.click()" [disabled]="busy">Add .glb files…</button>
-            <span class="small">Several files at once are fine. The name is taken from the file name (biceps_brachii.glb → "biceps brachii") and can be edited after.</span>
+            <span class="small">Several files at once are fine. The name is taken from the file name (biceps_brachii.glb → "biceps brachii") and can be edited after. If you also select a <b>manifest.json</b>, it supplies the names, aliases and categories.</span>
         </div>
         <datalist id="cats">@for (c of categories(); track c) { <option [value]="c"></option> }</datalist>
         @if (status) { <p class="small">{{ status }}</p> }
@@ -122,8 +122,16 @@ export class ModelsLibraryComponent {
     view(m: Item) { this.cur = m; }
 
     async addFiles(ev: Event) {
-        const files = Array.from((ev.target as HTMLInputElement).files ?? []).filter((f) => /\.glb$/i.test(f.name))
+        const all = Array.from((ev.target as HTMLInputElement).files ?? []);
+        let manifest: Record<string, { name?: string; aliases?: string; category?: string }> = {};
+        const mf = all.find((f) => /\.json$/i.test(f.name));
+        if (mf) { try { manifest = JSON.parse(await mf.text()); } catch { this.error = "manifest.json could not be read; names come from the file names."; } }
+        const have = new Set(this.items.map((m) => m.name.toLowerCase()));
+        let dup = 0;
+        const files = all.filter((f) => /\.glb$/i.test(f.name))
+            .filter((f) => { const n = (manifest[f.name]?.name ?? "").toLowerCase(); if (n && have.has(n)) { dup++; return false; } return true; })
             .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+        if (dup) this.status = `${dup} file(s) skipped: a model with the same name is already in the library.`;
         if (!files.length) return;
         this.busy = true; this.error = "";
         const failed: string[] = [];
@@ -133,8 +141,11 @@ export class ModelsLibraryComponent {
             try {
                 const body = new FormData();
                 body.append("file", f);
-                body.append("name", f.name.replace(/\.glb$/i, "").replace(/[_-]+/g, " ").trim());
-                if (this.newCategory.trim()) body.append("category", this.newCategory.trim());
+                const mi = manifest[f.name] ?? {};
+                body.append("name", mi.name || f.name.replace(/\.glb$/i, "").replace(/[_-]+/g, " ").trim());
+                if (mi.aliases) body.append("aliases", mi.aliases);
+                const cat = mi.category || this.newCategory.trim();
+                if (cat) body.append("category", cat);
                 const res = await fetch(`${ENV.BASE_URL}/models3d`, { method: "POST", headers: this.headers(), body });
                 if (!res.ok) {
                     let m: any = "";
@@ -145,7 +156,7 @@ export class ModelsLibraryComponent {
             } catch (e: any) { failed.push(`${f.name}: ${String(e?.message || e)}`); }
         }
         this.items.sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
-        this.status = `Added ${files.length - failed.length} of ${files.length}.`;
+        this.status = `Added ${files.length - failed.length} of ${files.length}.` + (dup ? ` ${dup} skipped (already in the library).` : "");
         if (failed.length) this.error = "Failed:\n" + failed.join("\n");
         this.busy = false;
     }
