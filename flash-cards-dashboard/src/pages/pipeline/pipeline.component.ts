@@ -107,7 +107,7 @@ const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 60;
                 <label>Completeness passes
                     <select [(ngModel)]="passes" style="width:70px"><option [ngValue]="0">0</option><option [ngValue]="1">1</option><option [ngValue]="2">2</option></select></label>
                 <label>Auto-apply fixes / pictures from confidence <input type="number" min="50" max="100" [(ngModel)]="threshold" style="width:80px" /></label>
-                <label>Auto-add pictures from confidence <input type="number" min="40" max="100" [(ngModel)]="pictureThreshold" style="width:80px" /></label>
+                <label>Auto-add pictures from confidence <input type="number" min="40" max="100" [(ngModel)]="pictureThreshold" [disabled]="!photos" style="width:80px" /></label>
                 <label>Auto-delete only from confidence <input type="number" min="70" max="100" [(ngModel)]="deleteThreshold" style="width:80px" /></label>
             </div>
             <div class="bar">
@@ -115,9 +115,11 @@ const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 60;
                 <input type="color" [(ngModel)]="mainColor" [disabled]="!colorize" style="width:52px;height:34px;padding:0" />
                 <input type="color" [(ngModel)]="hiColor" [disabled]="!colorize" style="width:52px;height:34px;padding:0" />
                 <label class="check"><input type="checkbox" [(ngModel)]="polishWithFile" /> Reviewer checks cards against the lecture file</label>
-                <label class="check"><input type="checkbox" [(ngModel)]="cutout" /> Remove plain white picture backgrounds</label>
+                <label class="check"><input type="checkbox" [(ngModel)]="cutout" [disabled]="!photos" /> Remove plain white picture backgrounds</label>
+                <label>Pictures for new cards
+                    <select [(ngModel)]="photos" (ngModelChange)="onPhotosChange()"><option [ngValue]="true">Web photos + 3D models</option><option [ngValue]="false">3D models only (no web photos)</option></select></label>
                 <label>3D models from the library
-                    <select [(ngModel)]="models3dMode"><option value="anatomy">Anatomy decks only (AI decides)</option><option value="all">Every deck</option><option value="off">Off</option></select></label>
+                    <select [(ngModel)]="models3dMode"><option value="anatomy">Anatomy decks only (AI decides)</option><option value="all">Every deck</option><option value="off" [disabled]="!photos">Off</option></select></label>
                 <label class="check"><input type="checkbox" [(ngModel)]="replacePhotos" [disabled]="models3dMode === 'off'" /> Also add a model to cards that already have a picture</label>
                 <label>3D model shows on the
                     <select [(ngModel)]="modelSide" [disabled]="models3dMode === 'off'"><option value="back">back (with the answer)</option><option value="front">front (with the question)</option></select></label>
@@ -230,7 +232,7 @@ export class PipelineComponent implements OnDestroy {
     years: { id: number; title: string }[] = []; private roots: any[] = [];
     yearId: number | null = null; subject = ""; doctors: Doc[] = [];
     instructions = ""; cardCount: number | null = null; passes = 1; threshold = 85; deleteThreshold = 92; pictureThreshold = 70;
-    colorize = true; mainColor = "#009688"; hiColor = "#673ab7"; polishWithFile = true; cutout = true; hideNew = false; models3dMode: 'anatomy' | 'all' | 'off' = 'anatomy'; replacePhotos = true; modelSide: 'front' | 'back' = 'back';
+    colorize = true; mainColor = "#009688"; hiColor = "#673ab7"; polishWithFile = true; cutout = true; hideNew = false; models3dMode: 'anatomy' | 'all' | 'off' = 'anatomy'; replacePhotos = true; modelSide: 'front' | 'back' = 'back'; photos = true;
     sending = false; sendMsg = ""; error = "";
     keys: any[] = []; jobs: any[] = []; open: Record<number, boolean> = {}; logs: Record<number, string[]> = {};
     report: any = null; newKeys = ""; newRole = "any"; runAt = "";
@@ -239,12 +241,15 @@ export class PipelineComponent implements OnDestroy {
     constructor(private auth: AuthService) {
         const s = JSON.parse(localStorage.getItem("pipeline_settings") || "null");
         if (s) Object.assign(this, s);
+        if (!this.photos && this.models3dMode === 'off') this.models3dMode = 'anatomy';
         fetch(`${ENV.BASE_URL}/decks/hierarchy`, { headers: this.h() }).then((r) => r.json()).then((j) => {
             this.roots = j ?? []; this.years = this.roots.filter((r) => r.by_admin !== false).map((r) => ({ id: r.id, title: r.title }));
         }).catch(() => {});
         this.loadKeys();
         this.refresh(); this.timer = setInterval(() => this.refresh(), 6000);
     }
+    /** 3D-only needs the library on: switch "Off" to "Anatomy decks only" automatically. */
+    onPhotosChange() { if (!this.photos && this.models3dMode === 'off') this.models3dMode = 'anatomy'; }
     ngOnDestroy() { clearInterval(this.timer); }
 
     private h(json = true): any { return { ...(json ? { "Content-Type": "application/json" } : {}), Authorization: `${this.auth.getToken()}` }; }
@@ -378,11 +383,11 @@ export class PipelineComponent implements OnDestroy {
             this.sendMsg = "Checking the files…";
             const bad = await this.badFiles();
             if (bad) throw new Error(bad);
-            localStorage.setItem("pipeline_settings", JSON.stringify({ instructions: this.instructions, cardCount: this.cardCount, passes: this.passes, threshold: this.threshold, deleteThreshold: this.deleteThreshold, pictureThreshold: this.pictureThreshold, colorize: this.colorize, mainColor: this.mainColor, hiColor: this.hiColor, polishWithFile: this.polishWithFile, cutout: this.cutout, hideNew: this.hideNew, models3dMode: this.models3dMode, replacePhotos: this.replacePhotos, modelSide: this.modelSide }));
+            localStorage.setItem("pipeline_settings", JSON.stringify({ instructions: this.instructions, cardCount: this.cardCount, passes: this.passes, threshold: this.threshold, deleteThreshold: this.deleteThreshold, pictureThreshold: this.pictureThreshold, colorize: this.colorize, mainColor: this.mainColor, hiColor: this.hiColor, polishWithFile: this.polishWithFile, cutout: this.cutout, hideNew: this.hideNew, models3dMode: this.models3dMode, replacePhotos: this.replacePhotos, modelSide: this.modelSide, photos: this.photos }));
             this.sendMsg = "Creating the job…";
             const { id } = await this.post("/pipeline/jobs", {
                 title: this.subject.trim(),
-                config: { subject: this.subject.trim(), yearId: this.yearId, instructions: this.instructions, cardCount: this.cardCount, passes: this.passes, colorize: this.colorize, mainColor: this.mainColor, hiColor: this.hiColor, hideNew: this.hideNew, threshold: this.threshold, deleteThreshold: this.deleteThreshold, pictureThreshold: this.pictureThreshold, polishWithFile: this.polishWithFile, cutout: this.cutout, models3dMode: this.models3dMode, replacePhotos: this.replacePhotos, modelSide: this.modelSide },
+                config: { subject: this.subject.trim(), yearId: this.yearId, instructions: this.instructions, cardCount: this.cardCount, passes: this.passes, colorize: this.colorize, mainColor: this.mainColor, hiColor: this.hiColor, hideNew: this.hideNew, threshold: this.threshold, deleteThreshold: this.deleteThreshold, pictureThreshold: this.pictureThreshold, polishWithFile: this.polishWithFile, cutout: this.cutout, models3dMode: this.models3dMode, replacePhotos: this.replacePhotos, modelSide: this.modelSide, photos: this.photos },
                 doctors: this.doctors.map((d) => ({ id: d.id, name: d.name, styleText: d.styleText, lectures: d.lectures.map((l) => ({ id: l.id, name: l.name, fileName: l.file!.name, size: l.file!.size })) })),
             });
             const all = this.doctors.flatMap((d) => d.lectures); let n = 0;
