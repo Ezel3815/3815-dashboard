@@ -69,6 +69,7 @@ export class UsersCrudConfig implements BaseCrudConfig {
     ];
 
     tableControls: ControlButtonConfig[] = [
+        { icon: "lock_reset", title: "Set a new password (lost password)", action: (row: any) => this.onSetPassword(row) },
         { icon: "edit_square", action: (row: any) => this.onUpdate(row) },
         { icon: "delete", action: (row: any) => this.onDelete(row) },
     ];
@@ -174,6 +175,31 @@ export class UsersCrudConfig implements BaseCrudConfig {
                     .subscribe((response: any) => {
                         window.location.reload();
                     });
+        });
+    }
+
+    // A user lost their password: the admin sets a new one and sends it to them.
+    // Their cards, progress and everything else stay untouched.
+    onSetPassword(row: any) {
+        const typed = prompt(
+            `New password for ${row.name} (${row.email}).\n6-30 characters. Leave it empty to let the server make a random one.`,
+            "",
+        );
+        if (typed === null) return; // cancelled
+        const pass = typed.trim();
+        if (pass && (pass.length < 6 || pass.length > 30)) {
+            alert("The password must be 6 to 30 characters.");
+            return;
+        }
+        this.usersService.setPassword(row.email, pass || undefined).subscribe({
+            next: (res) => {
+                try { navigator.clipboard?.writeText(res.password); } catch {}
+                alert(`Password changed for ${res.email}.\n\nNew password: ${res.password}\n\n(copied to the clipboard) Send it to her, and ask her to change it after logging in.`);
+            },
+            error: (e) => {
+                const m = e?.error?.details ?? e?.error?.message ?? e?.message ?? "Unknown error";
+                alert("Could not change the password: " + (Array.isArray(m) ? m.join(", ") : m));
+            },
         });
     }
 
