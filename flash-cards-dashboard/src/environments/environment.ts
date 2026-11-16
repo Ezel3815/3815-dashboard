@@ -4,7 +4,7 @@
 export const SERVERS: string[] = [
     "https://three815-backend.onrender.com",
     "https://mozaik-backend-e981d.containers.snapdeploy.app",
-    "https://three815-dash.onrender.com", // suspended by Render: skipped automatically while it is down
+    "https://three815-backend-iii.onrender.com", // replaces the suspended three815-dash server
 ];
 
 export const ENV = {
