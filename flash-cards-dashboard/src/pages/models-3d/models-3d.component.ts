@@ -5,8 +5,11 @@ import { HttpClient } from "@angular/common/http";
 import { firstValueFrom } from "rxjs";
 import { ENV } from "../../environments/environment";
 import { AuthService } from "../../services/http-services/auth.service";
+import { geminiJson } from "../../utils/gemini-json";
+import { KeyPool } from "../../utils/key-pool";
 
 interface DeckOpt { id: number; label: string; path: string; }
+interface Suggestion { id: number; name: string; category: string; file_name: string; url: string; conf: number; reason: string; }
 interface CardRow { id: number; deck_id: number; type: string; text: string; data: any; modelUrl: string; side: "front" | "back"; }
 
 const VIEWER_JS = "https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/model-viewer.min.js";
@@ -61,6 +64,24 @@ const VIEWER_JS = "https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/mode
                     @if (cur.type === 'OCCLUSION') {
                         <p class="err">Occlusion cards keep their own picture; the 3D model is not shown on them in the app.</p>
                     }
+
+                    <div class="ai">
+                        <div class="bar" style="margin:0">
+                            <button (click)="suggest(true)" [disabled]="busy || aiBusy || !library.length">{{ aiBusy ? 'AI is reading the card…' : 'Suggest a model with AI' }}</button>
+                            <label class="check"><input type="checkbox" [(ngModel)]="autoSuggest" (ngModelChange)="saveAuto()" /> Suggest automatically when I open a card</label>
+                        </div>
+                        @if (aiMsg) { <p class="small" style="margin:6px 0 0">{{ aiMsg }}</p> }
+                        @for (g of suggestions; track g.id) {
+                            <div class="sug" [class.picked]="chosenUrl === g.file_name">
+                                <div style="flex:1">
+                                    <b>{{ g.category ? g.category + ' · ' : '' }}{{ g.name }}</b> <span class="tag">{{ g.conf }}%</span>
+                                    <div class="small" dir="auto">{{ g.reason }}</div>
+                                </div>
+                                <button (click)="pickSuggestion(g)" [disabled]="busy">Preview</button>
+                                <button class="go" (click)="approve(g)" [disabled]="busy || cur.type === 'OCCLUSION'">Approve &amp; save</button>
+                            </div>
+                        }
+                    </div>
 
                     <div class="bar">
                         <label>Show the model on the
@@ -122,6 +143,10 @@ const VIEWER_JS = "https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/mode
             .go:disabled { opacity: .5; cursor: not-allowed; }
             .danger { color: #b91c1c; }
             .small { font-size: 12px; color: #64748b; }
+            .ai { border: 1px dashed #99d5cf; background: #f0fdfa; border-radius: 10px; padding: 8px 10px; margin: 10px 0; }
+            .bar .check { flex-direction: row; align-items: center; gap: 6px; }
+            .sug { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid #ccfbf1; margin-top: 6px; }
+            .sug.picked { background: #ccfbf1; border-radius: 6px; padding: 6px; }
             .err { color: #b91c1c; font-size: 13px; }
         `,
     ],
@@ -136,14 +161,21 @@ export class Models3dComponent {
     link = "";
     previewUrl = "";
     private pendingFile: File | null = null; // chosen but not uploaded yet
-    private chosenUrl = ""; // an already-stored model or a pasted link
-    library: { id: number; name: string; category: string; file_name: string; url: string }[] = [];
+    library: { id: number; name: string; aliases?: string; category: string; file_name: string; url: string }[] = [];
+    // ---- AI model suggestion ----
+    suggestions: Suggestion[] = [];
+    aiBusy = false;
+    aiMsg = "";
+    autoSuggest = true;
+    private aiCache = new Map<number, { sig: string; list: Suggestion[]; msg: string }>(); // per card, so reopening a card costs nothing
+    chosenUrl = ""; // an already-stored model or a pasted link (public: the template highlights the picked suggestion)
     busy = false;
     status = "";
     error = "";
 
     constructor(private http: HttpClient, private auth: AuthService) {
         this.loadDecks();
+        try { this.autoSuggest = localStorage.getItem("models3d_auto_ai") !== "0"; } catch {}
         fetch(`${ENV.BASE_URL}/models3d`, { headers: this.headers() }).then((r) => (r.ok ? r.json() : [])).then((j) => (this.library = j)).catch(() => {});
         if (!document.querySelector(`script[src="${VIEWER_JS}"]`)) {
             const s = document.createElement("script");
@@ -214,6 +246,67 @@ export class Models3dComponent {
         if (this.busy) return;
         this.cur = r; this.error = ""; this.link = ""; this.pendingFile = null;
         this.chosenUrl = r.modelUrl; this.previewUrl = r.modelUrl; this.side = r.side;
+        this.suggestions = []; this.aiMsg = "";
+        const cached = this.aiCache.get(r.id);
+        if (cached && cached.sig === this.sig(r)) { this.suggestions = cached.list; this.aiMsg = cached.msg; }
+        else if (this.autoSuggest && !r.modelUrl && r.type !== "OCCLUSION" && this.library.length && KeyPool.shared().keys.some((k) => !k.dead)) this.suggest(false);
+    }
+
+    saveAuto() { try { localStorage.setItem("models3d_auto_ai", this.autoSuggest ? "1" : "0"); } catch {} }
+
+    // ---------- AI suggestion ----------
+    private sig(r: CardRow) { return this.plain(r.data?.front?.text) + "|" + this.plain(r.data?.back?.text) + "|" + this.library.length; }
+
+    /** Reads the card and asks the AI which library models show exactly that structure (best first, up to 3). Nothing is saved until you approve. */
+    async suggest(manual: boolean) {
+        const row = this.cur;
+        if (!row || this.aiBusy) return;
+        const pool = KeyPool.shared();
+        if (!this.library.length) { this.aiMsg = "The 3D library is empty, so there is nothing to choose from."; return; }
+        if (!pool.keys.some((k) => !k.dead)) { if (manual) this.aiMsg = "Add an AI key first (the Auto-import / Pipeline page has the key box)."; return; }
+        const q = this.plain(row.data?.front?.text), a = this.plain(row.data?.back?.text);
+        if (!q && !a) { this.aiMsg = "This card has no text for the AI to read."; return; }
+
+        this.aiBusy = true; this.aiMsg = ""; this.suggestions = [];
+        try {
+            const lib = this.library.slice(0, 800);
+            const byId = new Map(lib.map((m) => [m.id, m]));
+            const catalog = lib.map((m) => `${m.id}: ${m.name}${m.aliases ? " | " + m.aliases : ""}${m.category ? " [" + m.category + "]" : ""}`).join("\n");
+            const prompt = `You match ONE flashcard to a LIBRARY of ready 3D anatomy models.
+LIBRARY (id: name | other names or languages [category]):
+${catalog}
+
+Choose up to 3 library models that show exactly the structure the card is about, best first (for example a card about the origin or action of the biceps brachii -> the "Biceps brachii" model). This is only for the ANATOMY of a structure (what it is, where it is, its parts, attachments, relations). A card about the physiology, pathology, drugs, tests or treatment of an organ is NOT a match. Pick a model only when the card's main subject IS that structure. NEVER pick a model that only belongs to the same region, organ system or a neighbouring structure. If nothing fits exactly, return an empty array.
+"confidence" 0-100: how sure you are that this model is the right one. "reason": one short sentence in the card's language.
+Return ONLY a JSON array: [{"model_id":12,"confidence":90,"reason":"..."}]
+
+CARD:
+${JSON.stringify({ q, a })}`;
+            const schema = { type: "ARRAY", items: { type: "OBJECT", properties: { model_id: { type: "INTEGER" }, confidence: { type: "NUMBER" }, reason: { type: "STRING" } }, required: ["model_id", "confidence", "reason"] } };
+            const { data } = await pool.run((key) => geminiJson({ apiKey: key, model: "gemini-3.5-flash-lite", prompt, schema, maxTokens: 1000, fast: true }), 60e3);
+            const seen = new Set<number>();
+            const list: Suggestion[] = [];
+            for (const o of Array.isArray(data) ? data : []) {
+                const m = byId.get(Number(o?.model_id));
+                if (!m || seen.has(m.id)) continue;
+                seen.add(m.id);
+                list.push({ id: m.id, name: m.name, category: m.category, file_name: m.file_name, url: m.url, conf: Math.max(0, Math.min(100, Math.round(Number(o?.confidence) || 0))), reason: String(o?.reason ?? "") });
+            }
+            list.sort((x, y) => y.conf - x.conf);
+            const top = list.slice(0, 3);
+            const msg = top.length ? "AI suggestions (nothing is saved until you approve):" : "The AI found no model in the library that fits this card exactly. You can still choose one yourself.";
+            this.aiCache.set(row.id, { sig: this.sig(row), list: top, msg });
+            if (this.cur?.id === row.id) { this.suggestions = top; this.aiMsg = msg; } // ignore the answer if you already opened another card
+        } catch (e: any) {
+            if (this.cur?.id === row.id) this.aiMsg = "AI suggestion failed: " + String(e?.message || e);
+        } finally { this.aiBusy = false; }
+    }
+
+    pickSuggestion(g: Suggestion) { this.pendingFile = null; this.chosenUrl = g.file_name; this.previewUrl = g.url; }
+
+    async approve(g: Suggestion) {
+        this.pickSuggestion(g);
+        await this.save();
     }
 
     onFile(ev: Event) {
