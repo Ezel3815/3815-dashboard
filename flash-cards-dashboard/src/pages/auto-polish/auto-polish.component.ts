@@ -64,12 +64,17 @@ const BG_PATHS = [undefined, `https://cdn.jsdelivr.net/npm/@imgly/background-rem
                 </div>
             }
             <div class="bar colors">
-                <label class="check"><input type="checkbox" [(ngModel)]="optQuality" /> Review card quality (fix / remove)</label>
-                <label class="check"><input type="checkbox" [(ngModel)]="optDups" /> Find duplicates</label>
-                <label class="check"><input type="checkbox" [(ngModel)]="optImages" /> Pictures (decide, find, judge)</label>
+                <label class="check"><input type="checkbox" [(ngModel)]="only3d" (ngModelChange)="onOnly3d()" /> <b>Only assign 3D models</b> (no review, no duplicates, no pictures)</label>
+                <label class="check"><input type="checkbox" [(ngModel)]="assumeAnatomy" [disabled]="models3dMode === 'off'" /> These are anatomy decks (don't check, always look for 3D models)</label>
+                <label class="check"><input type="checkbox" [(ngModel)]="optQuality" [disabled]="only3d" /> Review card quality (fix / remove)</label>
+                <label class="check"><input type="checkbox" [(ngModel)]="optDups" [disabled]="only3d" /> Find duplicates</label>
+                <label class="check"><input type="checkbox" [(ngModel)]="optImages" [disabled]="only3d" /> Pictures (decide, find, judge)</label>
                 <label>3D models (server jobs)
                     <select [(ngModel)]="models3dMode"><option value="anatomy">Anatomy decks only</option><option value="all">Every deck</option><option value="off">Off</option></select></label>
                 <label class="check"><input type="checkbox" [(ngModel)]="replacePhotos" [disabled]="models3dMode === 'off'" /> also on cards that already have a picture</label>
+                <label>Assign 3D models from ≥ <input type="number" min="40" max="100" [(ngModel)]="modelThreshold" [disabled]="models3dMode === 'off'" style="width:80px" /></label>
+                <label>Show the 3D model on
+                    <select [(ngModel)]="modelSide" [disabled]="models3dMode === 'off'"><option value="front">Front (with the question)</option><option value="back">Back (with the answer)</option></select></label>
                 <label class="check"><input type="checkbox" [(ngModel)]="optBg" /> Remove picture background</label>
                 <label>Cards that get a picture
                     <select [(ngModel)]="pictureMode" [disabled]="!optImages">
@@ -229,7 +234,7 @@ export class AutoPolishComponent {
     nodes: Node[] = []; nodeId: number | null = null; search = ""; picks: number[] = []; private lastTargets: number[] = [];
     done = new Set<number>();
     srcFile: File | null = null;
-    optQuality = true; optDups = true; optImages = true; models3dMode: 'anatomy' | 'all' | 'off' = 'anatomy'; replacePhotos = true; optBg = true; threshold = 85; pictureThreshold = 70; deleteThreshold = 92;
+    optQuality = true; optDups = true; optImages = true; models3dMode: 'anatomy' | 'all' | 'off' = 'anatomy'; replacePhotos = true; modelSide: 'front' | 'back' = 'back'; only3d = false; assumeAnatomy = false; modelThreshold = 65; optBg = true; threshold = 85; pictureThreshold = 70; deleteThreshold = 92;
     pictureMode: "smart" | "generous" | "all" = "generous"; sending = false; serverMsg = ""; serverBad = false;
     running = false; applying = false; applyTotal = 0; applyDone = 0; applyBad = 0; applyStep = ""; banner = ""; progress = ""; log: string[] = [];
     fixes: Fix[] = []; dups: Dup[] = []; rems: Rem[] = []; imgs: Img[] = []; noPicture: string[] = [];
@@ -464,6 +469,13 @@ ${JSON.stringify(part.map((c) => ({ id: c.id, q: c.q, a: c.a })))}`;
     }
 
     // ---------- run on the server (keeps going when the phone is closed) ----------
+    /** "Only assign 3D models": switches every other check off (and 3D on). */
+    onOnly3d() {
+        if (!this.only3d) { this.optQuality = true; this.optDups = true; this.optImages = true; this.optBg = true; return; }
+        this.optQuality = false; this.optDups = false; this.optImages = false; this.optBg = false;
+        if (this.models3dMode === 'off') this.models3dMode = 'anatomy';
+    }
+
     async sendToServer() {
         const ids = this.picks.length ? this.picks : this.nodeId != null ? [this.nodeId] : [];
         const decks = new Map<number, { id: number; title: string }>();
@@ -477,7 +489,7 @@ ${JSON.stringify(part.map((c) => ({ id: c.id, q: c.q, a: c.a })))}`;
                 method: "POST", headers: this.headers(),
                 body: JSON.stringify({ title, deckIds: [...decks.keys()], config: {
                     threshold: this.threshold, deleteThreshold: this.deleteThreshold, pictureThreshold: this.pictureThreshold, cutout: this.optBg,
-                    optQuality: this.optQuality, optDups: this.optDups, optImages: this.optImages, pictureMode: this.pictureMode, models3dMode: this.models3dMode, replacePhotos: this.replacePhotos,
+                    optQuality: this.optQuality, optDups: this.optDups, optImages: this.optImages, pictureMode: this.pictureMode, models3dMode: this.models3dMode !== 'off' && this.assumeAnatomy ? 'all' : this.models3dMode, replacePhotos: this.replacePhotos, modelSide: this.modelSide, modelThreshold: this.modelThreshold,
                 } }),
             });
             if (!res.ok) throw new Error(`could not create the job (${res.status})`);
