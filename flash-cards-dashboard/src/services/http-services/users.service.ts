@@ -42,6 +42,14 @@ export class UsersService {
         return this._httpClient.delete(`${ENV.BASE_URL}/users/${id}`);
     }
 
+    // Admin: a user lost their password. Leave `password` out to get a random one back.
+    setPassword(email: string, password?: string): Observable<{ id: number; email: string; name: string; password: string }> {
+        return this._httpClient.post<{ id: number; email: string; name: string; password: string }>(
+            `${ENV.BASE_URL}/users/admin/set-password`,
+            password ? { email, password } : { email },
+        );
+    }
+
     // Deletes every non-admin user. The backend re-checks the phrase.
     deleteAll(confirm: string): Observable<{ deleted: number }> {
         return this._httpClient.post<{ deleted: number }>(
