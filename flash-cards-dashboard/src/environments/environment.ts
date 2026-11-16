@@ -21,7 +21,7 @@ async function ping(base: string, ms: number): Promise<boolean> {
         const r = await fetch(base + "/", { signal: AbortSignal.timeout(ms), cache: "no-store" });
         return r.status < 500;
     } catch {
-        return false;
+        return false; 
     }
 }
 
