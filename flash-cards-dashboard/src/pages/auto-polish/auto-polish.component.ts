@@ -17,6 +17,7 @@ interface Fix { c: PCard; newQ: string; newA: string; reason: string; conf: numb
 interface Dup { c: PCard; keeper: PCard; reason: string; conf: number; apply: boolean; st: St; msg: string }
 interface Rem { c: PCard; reason: string; conf: number; apply: boolean; st: St; msg: string }
 interface Img { c: PCard; idea: string; cands: Cand[]; pick: number; reason: string; conf: number; apply: boolean; bg: boolean; st: St; msg: string; preview: string }
+interface Mod { c: PCard; modelId: number; name: string; category: string; file: string; reason: string; conf: number; hadPic: boolean; apply: boolean; st: St; msg: string }
 interface Node { id: number; title: string; type: string; path: string; cardDecks: { id: number; title: string }[] }
 
 const plain = (h: string) => (h ?? "").replace(/<[^>]*>/g, " ").replace(/&nbsp;|&[a-z]+;/g, " ").replace(/\s+/g, " ").trim();
@@ -65,16 +66,17 @@ const BG_PATHS = [undefined, `https://cdn.jsdelivr.net/npm/@imgly/background-rem
             }
             <div class="bar colors">
                 <label class="check"><input type="checkbox" [(ngModel)]="only3d" (ngModelChange)="onOnly3d()" /> <b>Only assign 3D models</b> (no review, no duplicates, no pictures)</label>
+                <label class="check"><input type="checkbox" [(ngModel)]="opt3d" [disabled]="only3d" /> <b>Assign 3D models from the library</b> (the AI reads each card, you review the matches below, then Apply. A card that already has a picture gets the model instead, a card without one just gets the model.)</label>
                 <label class="check"><input type="checkbox" [(ngModel)]="assumeAnatomy" [disabled]="models3dMode === 'off'" /> These are anatomy decks (don't check, always look for 3D models)</label>
                 <label class="check"><input type="checkbox" [(ngModel)]="optQuality" [disabled]="only3d" /> Review card quality (fix / remove)</label>
                 <label class="check"><input type="checkbox" [(ngModel)]="optDups" [disabled]="only3d" /> Find duplicates</label>
                 <label class="check"><input type="checkbox" [(ngModel)]="optImages" [disabled]="only3d" /> Pictures (decide, find, judge)</label>
                 <label>3D models (server jobs)
                     <select [(ngModel)]="models3dMode"><option value="anatomy">Anatomy decks only</option><option value="all">Every deck</option><option value="off">Off</option></select></label>
-                <label class="check"><input type="checkbox" [(ngModel)]="replacePhotos" [disabled]="models3dMode === 'off'" /> also on cards that already have a picture</label>
-                <label>Assign 3D models from ≥ <input type="number" min="40" max="100" [(ngModel)]="modelThreshold" [disabled]="models3dMode === 'off'" style="width:80px" /></label>
+                <label class="check"><input type="checkbox" [(ngModel)]="replacePhotos" [disabled]="models3dMode === 'off' && !opt3d" /> also on cards that already have a picture</label>
+                <label>Assign 3D models from ≥ <input type="number" min="40" max="100" [(ngModel)]="modelThreshold" [disabled]="models3dMode === 'off' && !opt3d" style="width:80px" /></label>
                 <label>Show the 3D model on
-                    <select [(ngModel)]="modelSide" [disabled]="models3dMode === 'off'"><option value="front">Front (with the question)</option><option value="back">Back (with the answer)</option></select></label>
+                    <select [(ngModel)]="modelSide" [disabled]="models3dMode === 'off' && !opt3d"><option value="front">Front (with the question)</option><option value="back">Back (with the answer)</option></select></label>
                 <label class="check"><input type="checkbox" [(ngModel)]="optBg" /> Remove picture background</label>
                 <label>Cards that get a picture
                     <select [(ngModel)]="pictureMode" [disabled]="!optImages">
@@ -111,7 +113,7 @@ const BG_PATHS = [undefined, `https://cdn.jsdelivr.net/npm/@imgly/background-rem
 
         @if (log.length) { <details class="log"><summary>Activity log ({{ log.length }})</summary>@for (x of log; track $index) { <div>{{ x }}</div> }</details> }
 
-        @if (fixes.length || dups.length || rems.length || imgs.length) {
+        @if (fixes.length || dups.length || rems.length || imgs.length || models.length) {
             <section class="panel">
                 <div class="h"><b>3 · Review the AI's decisions</b>
                     <span class="small">Nothing is changed until you press Apply. Deleting is permanent.</span></div>
@@ -166,6 +168,20 @@ const BG_PATHS = [undefined, `https://cdn.jsdelivr.net/npm/@imgly/background-rem
                                 <div class="small">{{ r.c.deck }} · <span class="chip">{{ r.conf }}%</span> {{ r.reason }}</div>
                                 <div class="old"><b>{{ plainText(r.c.q) }}</b> → {{ plainText(r.c.a) }}</div>
                                 @if (r.msg) { <div class="small" [class.bad]="r.st==='error'">{{ r.msg }}</div> }
+                            </div>
+                        </div>
+                    }
+                }
+                @if (models.length) {
+                    <h4>3D models ({{ models.length }}): the model is shown on the {{ modelSide }} of the card; a picture on the card stays saved but the model is shown instead</h4>
+                    @for (m of models; track m) {
+                        <div class="item" [class.off]="!m.apply">
+                            <input type="checkbox" [(ngModel)]="m.apply" />
+                            <div class="body" dir="auto">
+                                <div class="small">{{ m.c.deck }} · <span class="chip">{{ m.conf }}%</span> <span class="chip">{{ m.hadPic ? 'replaces the picture' : 'no picture yet' }}</span> {{ m.reason }}</div>
+                                <div><b>{{ plainText(m.c.q) }}</b> → {{ plainText(m.c.a) }}</div>
+                                <div class="new">3D model: <b>{{ m.category ? m.category + ' · ' : '' }}{{ m.name }}</b></div>
+                                @if (m.msg) { <div class="small" [class.bad]="m.st==='error'">{{ m.msg }}</div> }
                             </div>
                         </div>
                     }
@@ -237,7 +253,9 @@ export class AutoPolishComponent {
     optQuality = true; optDups = true; optImages = true; models3dMode: 'anatomy' | 'all' | 'off' = 'anatomy'; replacePhotos = true; modelSide: 'front' | 'back' = 'back'; only3d = false; assumeAnatomy = false; modelThreshold = 65; optBg = true; threshold = 85; pictureThreshold = 70; deleteThreshold = 92;
     pictureMode: "smart" | "generous" | "all" = "generous"; sending = false; serverMsg = ""; serverBad = false;
     running = false; applying = false; applyTotal = 0; applyDone = 0; applyBad = 0; applyStep = ""; banner = ""; progress = ""; log: string[] = [];
-    fixes: Fix[] = []; dups: Dup[] = []; rems: Rem[] = []; imgs: Img[] = []; noPicture: string[] = [];
+    fixes: Fix[] = []; dups: Dup[] = []; rems: Rem[] = []; imgs: Img[] = []; models: Mod[] = []; noPicture: string[] = [];
+    opt3d = false;
+    private library: { id: number; name: string; aliases: string; category: string; file_name: string }[] = [];
     private src: { base64: string; mime: string } | null = null;
 
     constructor(private auth: AuthService) {
@@ -299,7 +317,7 @@ export class AutoPolishComponent {
             else skipped++;
         }
         // which cards have no picture yet (same list the "Restore images" page uses)
-        if (this.optImages) {
+        if (this.optImages || this.opt3d) {
             let after: number | null = null;
             for (let page = 0; page < 200; page++) {
                 const u = new URL(`${ENV.BASE_URL}/image-restore`);
@@ -324,8 +342,9 @@ export class AutoPolishComponent {
         this.lastTargets = ids;
         if (!node.cardDecks.length) return;
         this.running = true; this.banner = ""; this.applyTotal = 0; this.pool.stopped = false;
-        this.fixes = []; this.dups = []; this.rems = []; this.imgs = []; this.noPicture = [];
+        this.fixes = []; this.dups = []; this.rems = []; this.imgs = []; this.models = []; this.noPicture = [];
         try {
+            if (this.opt3d) await this.loadLibrary();
             if (this.srcFile && node.cardDecks.length === 1 && !this.src) this.src = await this.fileSrc(this.srcFile);
             let i = 0;
             for (const d of node.cardDecks) {
@@ -333,7 +352,7 @@ export class AutoPolishComponent {
                 this.progress = `Lecture ${i}/${node.cardDecks.length}: ${d.title}`;
                 await this.analyzeDeck(d, node.cardDecks.length === 1 ? this.src : null);
             }
-            this.finish(`Analysis finished: ${this.fixes.length} fixes, ${this.dups.length} duplicates, ${this.rems.length} removals, ${this.imgs.length} pictures.`);
+            this.finish(`Analysis finished: ${this.fixes.length} fixes, ${this.dups.length} duplicates, ${this.rems.length} removals, ${this.models.length} 3D models, ${this.imgs.length} pictures.`);
         } catch (e: any) {
             if (e instanceof PoolStopped) this.finish("Paused. Press Analyze to run again.");
             else this.finish(String(e?.message || e));
@@ -420,10 +439,23 @@ ${JSON.stringify(part.map((c) => ({ id: c.id, q: plain(c.q).slice(0, 140), a: pl
             this.say(`${d.title}: review done, ${needPics.length} cards want a picture`);
         }
 
+        // 2a) 3D models from the library: a matching model is used INSTEAD of searching for a picture
+        const modelled = new Set<number>();
+        if (this.opt3d) {
+            try {
+                for (const m of await this.pickModels(d.title, cards, gone)) {
+                    this.models.push(m);
+                    if (m.conf >= this.modelThreshold) modelled.add(m.c.id);
+                }
+                for (let i = needPics.length - 1; i >= 0; i--) if (modelled.has(needPics[i].c.id)) needPics.splice(i, 1);
+                this.say(`${d.title}: ${this.models.filter((m) => m.c.deckId === d.id).length} cards matched a 3D model`);
+            } catch (e: any) { if (e instanceof PoolStopped || e instanceof PoolExhausted) throw e; this.say(`3D model matching failed: ${String(e?.message || e)}`); }
+        }
+
         // 2b) the reviewer judges text AND pictures at once and says "no picture" for most cards:
         // in "generous" / "all" mode every card still without a picture gets a second, picture-only look
         if (this.optImages && this.pictureMode !== "smart") {
-            const have = new Set(needPics.map((p) => p.c.id));
+            const have = new Set([...needPics.map((p) => p.c.id), ...modelled]);
             const rest = cards.filter((c) => !gone.has(c.id) && c.noPic && !have.has(c.id));
             for (let s = 0; s < rest.length; s += 30) {
                 this.chk();
@@ -453,6 +485,47 @@ ${JSON.stringify(part.map((c) => ({ id: c.id, q: plain(c.q).slice(0, 140), a: pl
         }
     }
 
+    private async loadLibrary() {
+        const res = await fetch(`${ENV.BASE_URL}/models3d`, { headers: this.headers() });
+        if (!res.ok) throw new Error(`could not load the 3D library (${res.status})`);
+        this.library = (await res.json()) ?? [];
+        this.say(`3D library: ${this.library.length} models`);
+    }
+
+    /** Asks the AI which cards are about exactly one model of the library. Text only, one call per 30 cards. Never saves anything. */
+    private async pickModels(title: string, cards: PCard[], gone: Set<number>): Promise<Mod[]> {
+        const lib = this.library.slice(0, 800);
+        if (!lib.length) return [];
+        const byId = new Map(lib.map((m) => [m.id, m]));
+        const catalog = lib.map((m) => `${m.id}: ${m.name}${m.aliases ? " | " + m.aliases : ""}${m.category ? " [" + m.category + "]" : ""}`).join("\n");
+        const todo = cards.filter((c) => !gone.has(c.id) && !c.data?.model?.url && (c.noPic || this.replacePhotos));
+        const out: Mod[] = [];
+        for (let s = 0; s < todo.length; s += 30) {
+            this.chk();
+            const part = todo.slice(s, s + 30);
+            this.progress = `${title}: 3D models ${s + 1}-${Math.min(s + 30, todo.length)} of ${todo.length}`;
+            const { data } = await this.ai(`You match flashcards of the lecture "${title}" to a LIBRARY of ready 3D anatomy models.
+LIBRARY (id: name | other names or languages [category]):
+${catalog}
+
+For EACH card decide whether ONE library model shows exactly the structure the card is about (for example a card about the origin or action of the biceps brachii -> the "Biceps brachii" model). This is only for the ANATOMY of a structure (what it is, where it is, its parts, attachments, relations). A card about the physiology, pathology, drugs, tests or treatment of an organ is NOT a match. Pick a model only when the card's main subject IS that structure. NEVER pick a model that only belongs to the same region, organ system or a neighbouring structure. If no model fits exactly, model_id = 0.
+"confidence" 0-100: how sure you are that this model is the right one for this card. "reason": one short sentence in the card's language.
+Return ONLY a JSON array with one entry per card: [{"id":1,"model_id":12,"confidence":90,"reason":"..."}]
+
+CARDS:
+${JSON.stringify(part.map((c) => ({ id: c.id, q: plain(c.q), a: plain(c.a) })))}`,
+                { type: "ARRAY", items: { type: "OBJECT", properties: { id: { type: "INTEGER" }, model_id: { type: "INTEGER" }, confidence: { type: "NUMBER" }, reason: { type: "STRING" } }, required: ["id", "model_id", "confidence", "reason"] } },
+                { maxTokens: 4000 });
+            const byCard = new Map(part.map((c) => [c.id, c]));
+            for (const o of Array.isArray(data) ? data : []) {
+                const c = byCard.get(Number(o?.id)); const m = byId.get(Number(o?.model_id));
+                if (!c || !m) continue;
+                out.push({ c, modelId: m.id, name: m.name, category: m.category, file: m.file_name, conf: clamp(o?.confidence), reason: String(o?.reason ?? ""), hadPic: !c.noPic, apply: false, st: "idle", msg: "" });
+            }
+        }
+        return out;
+    }
+
     private minImgConf() { return this.pictureMode === "all" ? 0 : this.pictureMode === "generous" ? 15 : 30; }
     private pictureSelectPrompt(title: string, part: PCard[]) {
         const all = this.pictureMode === "all";
@@ -471,8 +544,8 @@ ${JSON.stringify(part.map((c) => ({ id: c.id, q: c.q, a: c.a })))}`;
     // ---------- run on the server (keeps going when the phone is closed) ----------
     /** "Only assign 3D models": switches every other check off (and 3D on). */
     onOnly3d() {
-        if (!this.only3d) { this.optQuality = true; this.optDups = true; this.optImages = true; this.optBg = true; return; }
-        this.optQuality = false; this.optDups = false; this.optImages = false; this.optBg = false;
+        if (!this.only3d) { this.optQuality = true; this.optDups = true; this.optImages = true; this.optBg = true; this.opt3d = false; return; }
+        this.optQuality = false; this.optDups = false; this.optImages = false; this.optBg = false; this.opt3d = true;
         if (this.models3dMode === 'off') this.models3dMode = 'anatomy';
     }
 
@@ -595,10 +668,11 @@ Return ONLY JSON: {"pick": 0, "confidence": 90, "reason": "..."}`,
     choose(m: Img, i: number) { m.pick = i; m.preview = m.cands[i].thumb; m.apply = true; }
 
     // ---------- selection ----------
-    private all(): { conf: number; set: (v: boolean) => void; get: () => boolean }[] {
-        return [...this.fixes, ...this.dups, ...this.rems, ...this.imgs].map((x: any) => ({ conf: x.conf, set: (v: boolean) => (x.apply = v), get: () => x.apply }));
+    private all(): { conf: number; th: number; set: (v: boolean) => void; get: () => boolean }[] {
+        const mk = (list: any[], th: number) => list.map((x: any) => ({ conf: x.conf, th, set: (v: boolean) => (x.apply = v), get: () => x.apply }));
+        return [...mk(this.fixes, this.threshold), ...mk(this.dups, this.threshold), ...mk(this.rems, this.threshold), ...mk(this.models, this.modelThreshold), ...mk(this.imgs, this.threshold)];
     }
-    selectByThreshold() { for (const x of this.all()) x.set(x.conf >= this.threshold); }
+    selectByThreshold() { for (const x of this.all()) x.set(x.conf >= x.th); }
     tickAll(v: boolean) { for (const x of this.all()) x.set(v); }
     tickedCount() { return this.all().filter((x) => x.get()).length; }
 
@@ -614,13 +688,16 @@ Return ONLY JSON: {"pick": 0, "confidence": 90, "reason": "..."}`,
         this.applying = true;
         const fixes = this.fixes.filter((f) => f.apply && !delIds.has(f.c.id) && f.st !== "done");
         const imgs = this.imgs.filter((m) => m.apply && !delIds.has(m.c.id) && m.st !== "done");
+        const mods = this.models.filter((m) => m.apply && !delIds.has(m.c.id) && m.st !== "done");
         let ok = 0, bad = 0;
-        this.applyTotal = fixes.length + dupsToDo.length + remsToDo.length + imgs.length; this.applyDone = 0; this.applyBad = 0;
+        this.applyTotal = fixes.length + dupsToDo.length + remsToDo.length + mods.length + imgs.length; this.applyDone = 0; this.applyBad = 0;
         const mark = (st: St) => { st === "done" ? ok++ : bad++; this.applyDone = ok + bad; this.applyBad = bad; };
         this.applyStep = "Fixing cards";
         for (const f of fixes) { await this.doFix(f); mark(f.st); }
         this.applyStep = "Deleting cards";
         for (const x of [...dupsToDo, ...remsToDo]) { await this.doDelete(x); mark(x.st); }
+        this.applyStep = "Assigning 3D models";
+        for (const m of mods) { await this.doModel(m); mark(m.st); }
         this.applyStep = "Saving pictures";
         await this.runPool(imgs, 3, async (m) => { await this.doImage(m); mark(m.st); });
         this.applyStep = bad ? "Finished with errors" : "Finished";
@@ -628,7 +705,7 @@ Return ONLY JSON: {"pick": 0, "confidence": 90, "reason": "..."}`,
         this.banner = `Applied: ${ok} done, ${bad} failed (red messages).`;
         if (!bad && this.lastTargets.length) { this.lastTargets.forEach((id) => this.done.add(id)); try { localStorage.setItem("auto_polish_done", JSON.stringify([...this.done])); } catch {} }
         this.fixes = this.fixes.filter((x) => x.st !== "done"); this.dups = this.dups.filter((x) => x.st !== "done");
-        this.rems = this.rems.filter((x) => x.st !== "done"); this.imgs = this.imgs.filter((x) => x.st !== "done");
+        this.rems = this.rems.filter((x) => x.st !== "done"); this.imgs = this.imgs.filter((x) => x.st !== "done"); this.models = this.models.filter((x) => x.st !== "done");
     }
     private async runPool<T>(items: T[], n: number, fn: (x: T) => Promise<void>) { let i = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < items.length) await fn(items[i++]); })); }
     private async doFix(f: Fix) {
@@ -639,6 +716,20 @@ Return ONLY JSON: {"pick": 0, "confidence": 90, "reason": "..."}`,
             if (!res.ok) throw new Error(`save failed (${res.status})`);
             f.st = "done";
         } catch (e: any) { f.st = "error"; f.msg = String(e?.message || e); }
+    }
+    /** Sets card.data.model (the app shows it instead of the card's picture; the picture itself is not deleted). Everything else on the card stays as it is. */
+    private async doModel(m: Mod) {
+        m.st = "working"; m.msg = "";
+        try {
+            const data = JSON.parse(JSON.stringify(m.c.data));
+            const fx = this.fixes.find((f) => f.c.id === m.c.id && f.st === "done"); // a fix saved a moment ago must not be undone
+            if (fx) { data.front.text = fx.newQ; data.back.text = fx.newA; }
+            data.model = { side: this.modelSide === "front" ? "front" : "back", url: m.file };
+            const res = await fetch(`${ENV.BASE_URL}/cards/${m.c.deckId}/${m.c.id}`, { method: "PUT", headers: this.headers(), body: JSON.stringify({ type: m.c.type, data }) });
+            if (res.status === 401) throw new Error("401: you were logged out, log in again");
+            if (!res.ok) throw new Error(`save failed (${res.status})`);
+            m.st = "done";
+        } catch (e: any) { m.st = "error"; m.msg = String(e?.message || e); }
     }
     private async doDelete(x: Dup | Rem) {
         x.st = "working"; x.msg = "";
