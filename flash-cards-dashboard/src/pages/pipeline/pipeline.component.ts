@@ -5,6 +5,8 @@ import { ENV } from "../../environments/environment";
 import { AuthService } from "../../services/http-services/auth.service";
 import { geminiJson } from "../../utils/gemini-json";
 import { KeyPool } from "../../utils/key-pool";
+import { fmtDuration, fmtEstimate } from "../../utils/duration";
+import { JobEstimateComponent } from "../../components/job-estimate/job-estimate.component";
 
 interface Lec { id: string; name: string; file: File | null; naming?: boolean }
 interface Doc { id: string; name: string; names: string; lectures: Lec[]; styleText: string; styleFile: File | null; zipMsg?: string; over?: boolean }
@@ -16,7 +18,7 @@ const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 60;
 @Component({
     selector: "app-pipeline",
     standalone: true,
-    imports: [CommonModule, FormsModule],
+    imports: [CommonModule, FormsModule, JobEstimateComponent],
     template: `
         <section class="panel">
             <div class="h"><b>Server pipeline</b>
@@ -127,11 +129,13 @@ const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 60;
                     <select [(ngModel)]="parallel" style="width:70px"><option [ngValue]="1">1</option><option [ngValue]="2">2</option><option [ngValue]="3">3</option></select></label>
                 <label class="check"><input type="checkbox" [(ngModel)]="hideNew" /> Hide new folders until everything is finished</label>
             </div>
+            <app-job-estimate [request]="estimateRequest"></app-job-estimate>
             <div class="bar">
                 <label>Start at (optional, leave empty to start now)
                     <input type="datetime-local" [(ngModel)]="runAt" /></label>
                 <button class="primary" (click)="submit()" [disabled]="sending || !canStart()">{{ sending ? sendMsg : runAt ? "Upload and schedule" : "Send to the server and start" }}</button>
                 @if (error) { <span class="bad">{{ error }}</span> }
+                @if (startedMsg && !error) { <span class="small">{{ startedMsg }}</span> }
             </div>
         </section>
 
@@ -143,6 +147,7 @@ const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 60;
                         <b dir="auto">#{{ j.id }} · {{ j.title }}</b>
                         <span class="chip" [attr.data-s]="j.status">{{ j.status }}</span>
                         <span class="small">{{ j.done }}/{{ j.total }} lectures · {{ j.cards }} cards</span>
+                        @if (j.estimate && ["running", "queued", "scheduled", "waiting", "paused"].includes(j.status)) { <span class="small" [title]="'Estimated when the job was started'">⏱ ≈ {{ dur(j.estimate.seconds) }}@if (j.status === "running") { · about {{ left(j) }} left }</span> }
                         @if (j.status === "scheduled" && j.runAt) { <span class="small">starts {{ j.runAt | date: 'medium' }}</span> }
                         <span class="grow"></span>
                         @if (j.status === "running" || j.status === "queued" || j.status === "scheduled") { <button (click)="act(j, 'pause')">{{ j.status === "scheduled" ? "Cancel schedule" : "Pause" }}</button> }
@@ -235,7 +240,7 @@ export class PipelineComponent implements OnDestroy {
     yearId: number | null = null; subject = ""; doctors: Doc[] = [];
     instructions = ""; cardCount: number | null = null; passes = 1; threshold = 85; deleteThreshold = 92; pictureThreshold = 70;
     colorize = true; mainColor = "#009688"; hiColor = "#673ab7"; polishWithFile = true; cutout = true; hideNew = false; models3dMode: 'anatomy' | 'all' | 'off' = 'anatomy'; replacePhotos = true; modelSide: 'front' | 'back' = 'back'; photos = true; parallel = 2;
-    sending = false; sendMsg = ""; error = "";
+    sending = false; sendMsg = ""; error = ""; startedMsg = "";
     keys: any[] = []; jobs: any[] = []; open: Record<number, boolean> = {}; logs: Record<number, string[]> = {};
     report: any = null; newKeys = ""; newRole = "any"; runAt = "";
     private timer: any; private seen = new Map<number, string>();
@@ -253,6 +258,19 @@ export class PipelineComponent implements OnDestroy {
     /** 3D-only needs the library on: switch "Off" to "Anatomy decks only" automatically. */
     onPhotosChange() { if (!this.photos && this.models3dMode === 'off') this.models3dMode = 'anatomy'; }
     ngOnDestroy() { clearInterval(this.timer); }
+    dur = fmtDuration;
+    /** Time left of a running job: the estimate made at the start minus the time since then (never below a minute). */
+    left(j: any) { return fmtDuration(Math.max(60, j.estimate.seconds - (Date.now() - (j.estimate.at || Date.now())) / 1000)); }
+    /** What the server needs to estimate the job from the form (null until there is at least one lecture). */
+    estimateRequest = () => {
+        const ls = this.doctors.reduce((n, d) => n + d.lectures.length, 0);
+        if (!ls) return null;
+        return {
+            kind: "create",
+            config: { cardCount: this.cardCount, passes: this.passes, polishWithFile: this.polishWithFile, photos: this.photos, models3dMode: this.models3dMode, parallel: this.parallel },
+            doctors: this.doctors.map((d) => ({ styleText: d.styleText, styleFile: !!d.styleFile, lectures: d.lectures.map((l) => ({ name: l.name, size: l.file?.size ?? 0 })) })),
+        };
+    };
 
     private h(json = true): any { return { ...(json ? { "Content-Type": "application/json" } : {}), Authorization: `${this.auth.getToken()}` }; }
     private async get(path: string) { const r = await fetch(ENV.BASE_URL + path, { headers: this.h() }); if (!r.ok) throw new Error(path + " " + r.status); return r.json(); }
@@ -380,7 +398,7 @@ export class PipelineComponent implements OnDestroy {
     }
 
     async submit() {
-        this.error = ""; this.sending = true;
+        this.error = ""; this.startedMsg = ""; this.sending = true;
         try {
             this.sendMsg = "Checking the files…";
             const bad = await this.badFiles();
@@ -405,7 +423,9 @@ export class PipelineComponent implements OnDestroy {
                 const r = await fetch(`${ENV.BASE_URL}/pipeline/jobs/${id}/files/style_${d.id}`, { method: "POST", headers: this.h(false), body: fd });
                 if (!r.ok) throw new Error(`Upload of the previous questions of "${d.name}" failed (${r.status}). The job #${id} was not started.`);
             }
-            await this.post(`/pipeline/jobs/${id}/start`, this.runAt ? { runAt: new Date(this.runAt).getTime() } : undefined);
+            const scheduled = !!this.runAt;
+            const st = await this.post(`/pipeline/jobs/${id}/start`, this.runAt ? { runAt: new Date(this.runAt).getTime() } : undefined);
+            this.startedMsg = `Job #${id} ${scheduled ? "scheduled" : "started"}.${st?.estimate?.seconds ? ` Estimated time: ${fmtEstimate(st.estimate)}.` : ""}`;
             this.runAt = ""; this.doctors = []; this.subject = "";
             this.refresh();
         } catch (e: any) { this.error = String(e?.message || e); }
