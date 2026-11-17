@@ -420,7 +420,7 @@ export class PipelineComponent implements OnDestroy {
                 const prev = this.seen.get(j.id);
                 if (prev && prev !== j.status && j.status === "done") { this.openReport(j); document.title = "✅ Pipeline finished"; try { new Notification("Pipeline finished", { body: j.title }); } catch {} }
                 this.seen.set(j.id, j.status);
-                if (this.open[j.id]) this.get("/pipeline/jobs/" + j.id).then((d) => (this.logs[j.id] = d.log ?? [])).catch(() => {});
+                if (this.open[j.id]) this.get("/pipeline/jobs/" + j.id + "/log").then((d) => (this.logs[j.id] = d.log ?? [])).catch(() => {});
             }
             this.jobs = jobs.filter((j: any) => j.kind !== "mcq"); // MCQ jobs have their own page
         } catch {}
