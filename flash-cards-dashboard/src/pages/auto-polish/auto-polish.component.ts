@@ -9,6 +9,8 @@ import { cleanCardHtml } from "../../utils/card-html";
 import { geminiJson } from "../../utils/gemini-json";
 import { KeyPool, PoolExhausted, PoolStopped, isClaudeKey, canSeePictures } from "../../utils/key-pool";
 import { KeyPanelComponent } from "../../components/key-panel/key-panel.component";
+import { JobEstimateComponent } from "../../components/job-estimate/job-estimate.component";
+import { fmtEstimate } from "../../utils/duration";
 
 interface Cand { thumb: string; title: string; src: string; lic: string }
 interface PCard { id: number; deckId: number; deck: string; type: string; data: any; q: string; a: string; side: "front" | "back"; noPic: boolean }
@@ -33,7 +35,7 @@ const BG_PATHS = [undefined, `https://cdn.jsdelivr.net/npm/@imgly/background-rem
 @Component({
     selector: "app-auto-polish",
     standalone: true,
-    imports: [CommonModule, FormsModule, MatProgressSpinnerModule, RouterLink, KeyPanelComponent],
+    imports: [CommonModule, FormsModule, MatProgressSpinnerModule, RouterLink, KeyPanelComponent, JobEstimateComponent],
     template: `
         <app-key-panel [pool]="pool"></app-key-panel>
 
@@ -101,6 +103,7 @@ const BG_PATHS = [undefined, `https://cdn.jsdelivr.net/npm/@imgly/background-rem
                 <button class="primary" (click)="sendToServer()" [disabled]="sending || running || (!nodeId && !picks.length)">{{ sending ? "Sending…" : "Send to the server" }}</button>
                 <a routerLink="/pipeline" class="small">Open Pipeline (jobs and reports)</a>
             </div>
+            <app-job-estimate [request]="estimateRequest"></app-job-estimate>
             @if (serverMsg) { <div class="small" [class.bad]="serverBad">{{ serverMsg }}</div> }
         </section>
 
@@ -549,6 +552,18 @@ ${JSON.stringify(part.map((c) => ({ id: c.id, q: c.q, a: c.a })))}`;
         if (this.models3dMode === 'off') this.models3dMode = 'anatomy';
     }
 
+    /** What the server needs to estimate the job from the choices above (null until a lecture deck is chosen). */
+    estimateRequest = () => {
+        const ids = this.picks.length ? this.picks : this.nodeId != null ? [this.nodeId] : [];
+        const decks = new Set<number>();
+        for (const id of ids) for (const d of this.nodes.find((n) => n.id === id)?.cardDecks ?? []) decks.add(d.id);
+        if (!decks.size) return null;
+        return {
+            kind: "polish", deckIds: [...decks], hasFile: !!this.srcFile && decks.size === 1,
+            config: { optQuality: this.optQuality, optDups: this.optDups, optImages: this.optImages, pictureMode: this.pictureMode, models3dMode: this.models3dMode !== 'off' && this.assumeAnatomy ? 'all' : this.models3dMode },
+        };
+    };
+
     async sendToServer() {
         const ids = this.picks.length ? this.picks : this.nodeId != null ? [this.nodeId] : [];
         const decks = new Map<number, { id: number; title: string }>();
@@ -574,7 +589,8 @@ ${JSON.stringify(part.map((c) => ({ id: c.id, q: c.q, a: c.a })))}`;
             }
             const st = await fetch(`${ENV.BASE_URL}/pipeline/jobs/${id}/start`, { method: "POST", headers: this.headers() });
             if (!st.ok) throw new Error(`could not start job #${id} (${st.status})`);
-            this.serverMsg = `Job #${id} is running on the server (${decks.size} lecture decks). You can close this page. Progress and the final report are in Pipeline.`;
+            const est = (await st.json().catch(() => null))?.estimate;
+            this.serverMsg = `Job #${id} is running on the server (${decks.size} lecture decks).${est?.seconds ? ` Estimated time: ${fmtEstimate(est)}.` : ""} You can close this page. Progress and the final report are in Pipeline.`;
         } catch (e: any) { this.serverBad = true; this.serverMsg = String(e?.message || e); }
         this.sending = false;
     }
