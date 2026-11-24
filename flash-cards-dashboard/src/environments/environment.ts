@@ -2,9 +2,10 @@
 // so if one is suspended / down it works on the next. ALL of them must use the SAME database.
 // Add another server by putting its address on its own line below.
 export const SERVERS: string[] = [
-    "https://three815-backend-iii.onrender.com",
+    "https://three815-backend-iv.onrender.com",
     // Old servers, switched off. Put one back on its own line if you want it as a fallback.
     // They must use the SAME database as the server above.
+    // "https://three815-backend-iii.onrender.com",
     // "https://three815-backend.onrender.com",
     // "https://mozaik-backend-e981d.containers.snapdeploy.app",
 ];
