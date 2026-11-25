@@ -123,6 +123,7 @@ const MAX_BYTES = 18 * 1024 * 1024, MAX_TITLE = 60;
                 <label>3D models from the library
                     <select [(ngModel)]="models3dMode"><option value="anatomy">Anatomy decks only (AI decides)</option><option value="all">Every deck</option><option value="off" [disabled]="!photos">Off</option></select></label>
                 <label class="check"><input type="checkbox" [(ngModel)]="replacePhotos" [disabled]="models3dMode === 'off'" /> Also add a model to cards that already have a picture</label>
+                <label class="check"><input type="checkbox" [(ngModel)]="modelBones" [disabled]="models3dMode === 'off'" /> Show a muscle together with the bones it attaches to</label>
                 <label>3D model shows on the
                     <select [(ngModel)]="modelSide" [disabled]="models3dMode === 'off'"><option value="back">back (with the answer)</option><option value="front">front (with the question)</option></select></label>
                 <label>Lectures at the same time
@@ -239,7 +240,7 @@ export class PipelineComponent implements OnDestroy {
     years: { id: number; title: string }[] = []; private roots: any[] = [];
     yearId: number | null = null; subject = ""; doctors: Doc[] = [];
     instructions = ""; cardCount: number | null = null; passes = 1; threshold = 85; deleteThreshold = 92; pictureThreshold = 70;
-    colorize = true; mainColor = "#009688"; hiColor = "#673ab7"; polishWithFile = true; cutout = true; hideNew = false; models3dMode: 'anatomy' | 'all' | 'off' = 'anatomy'; replacePhotos = true; modelSide: 'front' | 'back' = 'back'; photos = true; parallel = 2;
+    colorize = true; mainColor = "#009688"; hiColor = "#673ab7"; polishWithFile = true; cutout = true; hideNew = false; models3dMode: 'anatomy' | 'all' | 'off' = 'anatomy'; replacePhotos = true; modelBones = true; modelSide: 'front' | 'back' = 'back'; photos = true; parallel = 2;
     sending = false; sendMsg = ""; error = ""; startedMsg = "";
     keys: any[] = []; jobs: any[] = []; open: Record<number, boolean> = {}; logs: Record<number, string[]> = {};
     report: any = null; newKeys = ""; newRole = "any"; runAt = "";
@@ -403,11 +404,11 @@ export class PipelineComponent implements OnDestroy {
             this.sendMsg = "Checking the files…";
             const bad = await this.badFiles();
             if (bad) throw new Error(bad);
-            localStorage.setItem("pipeline_settings", JSON.stringify({ instructions: this.instructions, cardCount: this.cardCount, passes: this.passes, threshold: this.threshold, deleteThreshold: this.deleteThreshold, pictureThreshold: this.pictureThreshold, colorize: this.colorize, mainColor: this.mainColor, hiColor: this.hiColor, polishWithFile: this.polishWithFile, cutout: this.cutout, hideNew: this.hideNew, models3dMode: this.models3dMode, replacePhotos: this.replacePhotos, modelSide: this.modelSide, photos: this.photos, parallel: this.parallel }));
+            localStorage.setItem("pipeline_settings", JSON.stringify({ instructions: this.instructions, cardCount: this.cardCount, passes: this.passes, threshold: this.threshold, deleteThreshold: this.deleteThreshold, pictureThreshold: this.pictureThreshold, colorize: this.colorize, mainColor: this.mainColor, hiColor: this.hiColor, polishWithFile: this.polishWithFile, cutout: this.cutout, hideNew: this.hideNew, models3dMode: this.models3dMode, replacePhotos: this.replacePhotos, modelSide: this.modelSide, modelBones: this.modelBones, photos: this.photos, parallel: this.parallel }));
             this.sendMsg = "Creating the job…";
             const { id } = await this.post("/pipeline/jobs", {
                 title: this.subject.trim(),
-                config: { subject: this.subject.trim(), yearId: this.yearId, instructions: this.instructions, cardCount: this.cardCount, passes: this.passes, colorize: this.colorize, mainColor: this.mainColor, hiColor: this.hiColor, hideNew: this.hideNew, threshold: this.threshold, deleteThreshold: this.deleteThreshold, pictureThreshold: this.pictureThreshold, polishWithFile: this.polishWithFile, cutout: this.cutout, models3dMode: this.models3dMode, replacePhotos: this.replacePhotos, modelSide: this.modelSide, photos: this.photos, parallel: this.parallel },
+                config: { subject: this.subject.trim(), yearId: this.yearId, instructions: this.instructions, cardCount: this.cardCount, passes: this.passes, colorize: this.colorize, mainColor: this.mainColor, hiColor: this.hiColor, hideNew: this.hideNew, threshold: this.threshold, deleteThreshold: this.deleteThreshold, pictureThreshold: this.pictureThreshold, polishWithFile: this.polishWithFile, cutout: this.cutout, models3dMode: this.models3dMode, replacePhotos: this.replacePhotos, modelSide: this.modelSide, modelBones: this.modelBones, photos: this.photos, parallel: this.parallel },
                 doctors: this.doctors.map((d) => ({ id: d.id, name: d.name, styleText: d.styleText, lectures: d.lectures.map((l) => ({ id: l.id, name: l.name, fileName: l.file!.name, size: l.file!.size })) })),
             });
             const all = this.doctors.flatMap((d) => d.lectures); let n = 0;
