@@ -19,7 +19,7 @@ interface Fix { c: PCard; newQ: string; newA: string; reason: string; conf: numb
 interface Dup { c: PCard; keeper: PCard; reason: string; conf: number; apply: boolean; st: St; msg: string }
 interface Rem { c: PCard; reason: string; conf: number; apply: boolean; st: St; msg: string }
 interface Img { c: PCard; idea: string; cands: Cand[]; pick: number; reason: string; conf: number; apply: boolean; bg: boolean; st: St; msg: string; preview: string }
-interface Mod { c: PCard; modelId: number; name: string; category: string; file: string; reason: string; conf: number; hadPic: boolean; apply: boolean; st: St; msg: string }
+interface Mod { c: PCard; modelId: number; name: string; category: string; file: string; reason: string; conf: number; hadPic: boolean; apply: boolean; st: St; msg: string; bones?: number[]; boneNames?: string; keepSide?: string }
 interface Node { id: number; title: string; type: string; path: string; cardDecks: { id: number; title: string }[] }
 
 const plain = (h: string) => (h ?? "").replace(/<[^>]*>/g, " ").replace(/&nbsp;|&[a-z]+;/g, " ").replace(/\s+/g, " ").trim();
@@ -78,6 +78,7 @@ const BG_PATHS = [undefined, `https://cdn.jsdelivr.net/npm/@imgly/background-rem
                 <label class="check"><input type="checkbox" [(ngModel)]="replacePhotos" [disabled]="models3dMode === 'off' && !opt3d" /> also on cards that already have a picture</label>
                 <label>Assign 3D models from ≥ <input type="number" min="40" max="100" [(ngModel)]="modelThreshold" [disabled]="models3dMode === 'off' && !opt3d" style="width:80px" /></label>
                 <label class="check"><input type="checkbox" [(ngModel)]="modelBones" [disabled]="models3dMode === 'off'" /> Show a muscle together with the bones it attaches to (server jobs)</label>
+                <label class="check"><input type="checkbox" [(ngModel)]="reboneExisting" [disabled]="models3dMode === 'off' && !opt3d" /> <b>Add bones to cards that already have a muscle model</b> (only those cards are touched, only the model file is replaced; set "Every deck" and "Only assign 3D models")</label>
                 <label>Show the 3D model on
                     <select [(ngModel)]="modelSide" [disabled]="models3dMode === 'off' && !opt3d"><option value="front">Front (with the question)</option><option value="back">Back (with the answer)</option></select></label>
                 <label class="check"><input type="checkbox" [(ngModel)]="optBg" /> Remove picture background</label>
@@ -184,7 +185,7 @@ const BG_PATHS = [undefined, `https://cdn.jsdelivr.net/npm/@imgly/background-rem
                             <div class="body" dir="auto">
                                 <div class="small">{{ m.c.deck }} · <span class="chip">{{ m.conf }}%</span> <span class="chip">{{ m.hadPic ? 'replaces the picture' : 'no picture yet' }}</span> {{ m.reason }}</div>
                                 <div><b>{{ plainText(m.c.q) }}</b> → {{ plainText(m.c.a) }}</div>
-                                <div class="new">3D model: <b>{{ m.category ? m.category + ' · ' : '' }}{{ m.name }}</b></div>
+                                <div class="new">3D model: <b>{{ m.category ? m.category + ' · ' : '' }}{{ m.name }}{{ m.boneNames ? ' + ' + m.boneNames : '' }}</b></div>
                                 @if (m.msg) { <div class="small" [class.bad]="m.st==='error'">{{ m.msg }}</div> }
                             </div>
                         </div>
@@ -254,7 +255,7 @@ export class AutoPolishComponent {
     nodes: Node[] = []; nodeId: number | null = null; search = ""; picks: number[] = []; private lastTargets: number[] = [];
     done = new Set<number>();
     srcFile: File | null = null;
-    optQuality = true; optDups = true; optImages = true; models3dMode: 'anatomy' | 'all' | 'off' = 'anatomy'; replacePhotos = true; modelBones = true; modelSide: 'front' | 'back' = 'back'; only3d = false; assumeAnatomy = false; modelThreshold = 65; optBg = true; threshold = 85; pictureThreshold = 70; deleteThreshold = 92;
+    optQuality = true; optDups = true; optImages = true; models3dMode: 'anatomy' | 'all' | 'off' = 'anatomy'; replacePhotos = true; modelBones = true; reboneExisting = false; modelSide: 'front' | 'back' = 'back'; only3d = false; assumeAnatomy = false; modelThreshold = 65; optBg = true; threshold = 85; pictureThreshold = 70; deleteThreshold = 92;
     pictureMode: "smart" | "generous" | "all" = "generous"; sending = false; serverMsg = ""; serverBad = false;
     running = false; applying = false; applyTotal = 0; applyDone = 0; applyBad = 0; applyStep = ""; banner = ""; progress = ""; log: string[] = [];
     fixes: Fix[] = []; dups: Dup[] = []; rems: Rem[] = []; imgs: Img[] = []; models: Mod[] = []; noPicture: string[] = [];
@@ -502,6 +503,7 @@ ${JSON.stringify(part.map((c) => ({ id: c.id, q: plain(c.q).slice(0, 140), a: pl
         if (!lib.length) return [];
         const byId = new Map(lib.map((m) => [m.id, m]));
         const catalog = lib.map((m) => `${m.id}: ${m.name}${m.aliases ? " | " + m.aliases : ""}${m.category ? " [" + m.category + "]" : ""}`).join("\n");
+        if (this.reboneExisting) return this.pickBonesForExisting(title, cards, gone, lib);
         const todo = cards.filter((c) => !gone.has(c.id) && !c.data?.model?.url && (c.noPic || this.replacePhotos));
         const out: Mod[] = [];
         for (let s = 0; s < todo.length; s += 30) {
@@ -525,6 +527,43 @@ ${JSON.stringify(part.map((c) => ({ id: c.id, q: plain(c.q), a: plain(c.a) })))}
                 const c = byCard.get(Number(o?.id)); const m = byId.get(Number(o?.model_id));
                 if (!c || !m) continue;
                 out.push({ c, modelId: m.id, name: m.name, category: m.category, file: m.file_name, conf: clamp(o?.confidence), reason: String(o?.reason ?? ""), hadPic: !c.noPic, apply: false, st: "idle", msg: "" });
+            }
+        }
+        return out;
+    }
+
+    /** Cards that already show a library muscle: the AI only chooses the bones it attaches to. Nothing is saved here. */
+    private async pickBonesForExisting(title: string, cards: PCard[], gone: Set<number>, lib: { id: number; name: string; aliases: string; category: string; file_name: string }[]): Promise<Mod[]> {
+        const isBone = (m: { category: string }) => /bone|skelet|osteo/i.test(m.category ?? "");
+        const byFile = new Map(lib.map((m) => [m.file_name, m]));
+        const todo = cards.filter((c) => !gone.has(c.id)).map((c) => ({ c, m: byFile.get(String(c.data?.model?.url ?? "")) })).filter((x): x is { c: PCard; m: (typeof lib)[number] } => !!x.m && !isBone(x.m));
+        const hasBoneCat = lib.some(isBone);
+        const cands = lib.filter((m) => !hasBoneCat || isBone(m));
+        const byId = new Map(cands.map((m) => [m.id, m]));
+        const catalog = cands.map((m) => `${m.id}: ${m.name}${m.aliases ? " | " + m.aliases : ""}`).join("\n");
+        const out: Mod[] = [];
+        for (let s = 0; s < todo.length; s += 30) {
+            this.chk();
+            const part = todo.slice(s, s + 30);
+            this.progress = `${title}: bones for existing models ${s + 1}-${Math.min(s + 30, todo.length)} of ${todo.length}`;
+            const { data } = await this.ai(`Each flashcard of the lecture "${title}" already shows a 3D MUSCLE (or soft structure) model. Choose the library BONES it attaches to or lies on (its origin and insertion), so it is not shown floating alone.
+BONE LIBRARY (id: name | other names):
+${catalog}
+
+Use ONLY ids from this library, at most 4 per card, only bones the card's text is about or that carry the structure's origin and insertion. If no fitting bone exists, return [].
+"confidence" 0-100: how sure you are of the chosen bones. "reason": one short sentence in the card's language.
+Return ONLY a JSON array, one entry per card: [{"id":1,"confidence":90,"reason":"...","bone_ids":[3,8]}]
+
+CARDS (model = the muscle already on the card):
+${JSON.stringify(part.map((x) => ({ id: x.c.id, model: x.m.name, q: plain(x.c.q), a: plain(x.c.a) })))}`,
+                { type: "ARRAY", items: { type: "OBJECT", properties: { id: { type: "INTEGER" }, confidence: { type: "NUMBER" }, reason: { type: "STRING" }, bone_ids: { type: "ARRAY", items: { type: "INTEGER" } } }, required: ["id", "confidence", "reason", "bone_ids"] } },
+                { maxTokens: 4000 });
+            const byCard = new Map(part.map((x) => [x.c.id, x]));
+            for (const o of Array.isArray(data) ? data : []) {
+                const x = byCard.get(Number(o?.id)); if (!x) continue;
+                const bones = [...new Set<number>((Array.isArray(o?.bone_ids) ? o.bone_ids : []).map(Number))].filter((id) => id !== x.m.id && byId.has(id)).slice(0, 4);
+                if (!bones.length) continue;
+                out.push({ c: x.c, modelId: x.m.id, name: x.m.name, category: x.m.category, file: x.m.file_name, conf: clamp(o?.confidence), reason: String(o?.reason ?? ""), hadPic: !x.c.noPic, apply: false, st: "idle", msg: "", bones, boneNames: bones.map((id) => byId.get(id)!.name).join(" + "), keepSide: x.c.data?.model?.side });
             }
         }
         return out;
@@ -578,7 +617,7 @@ ${JSON.stringify(part.map((c) => ({ id: c.id, q: c.q, a: c.a })))}`;
                 method: "POST", headers: this.headers(),
                 body: JSON.stringify({ title, deckIds: [...decks.keys()], config: {
                     threshold: this.threshold, deleteThreshold: this.deleteThreshold, pictureThreshold: this.pictureThreshold, cutout: this.optBg,
-                    optQuality: this.optQuality, optDups: this.optDups, optImages: this.optImages, pictureMode: this.pictureMode, models3dMode: this.models3dMode !== 'off' && this.assumeAnatomy ? 'all' : this.models3dMode, replacePhotos: this.replacePhotos, modelSide: this.modelSide, modelBones: this.modelBones, modelThreshold: this.modelThreshold,
+                    optQuality: this.optQuality, optDups: this.optDups, optImages: this.optImages, pictureMode: this.pictureMode, models3dMode: this.models3dMode !== 'off' && this.assumeAnatomy ? 'all' : this.models3dMode, replacePhotos: this.replacePhotos, modelSide: this.modelSide, modelBones: this.modelBones, reboneExisting: this.reboneExisting, modelThreshold: this.modelThreshold,
                 } }),
             });
             if (!res.ok) throw new Error(`could not create the job (${res.status})`);
@@ -741,7 +780,14 @@ Return ONLY JSON: {"pick": 0, "confidence": 90, "reason": "..."}`,
             const data = JSON.parse(JSON.stringify(m.c.data));
             const fx = this.fixes.find((f) => f.c.id === m.c.id && f.st === "done"); // a fix saved a moment ago must not be undone
             if (fx) { data.front.text = fx.newQ; data.back.text = fx.newA; }
-            data.model = { side: this.modelSide === "front" ? "front" : "back", url: m.file };
+            let file = m.file;
+            if (m.bones?.length) { // muscle + bones in one file (the server reuses the same combination)
+                const cr = await fetch(`${ENV.BASE_URL}/models3d/combine`, { method: "POST", headers: this.headers(), body: JSON.stringify({ model_id: m.modelId, bone_ids: m.bones }) });
+                if (cr.status === 401) throw new Error("401: you were logged out, log in again");
+                if (!cr.ok) throw new Error(`could not add the bones (${cr.status})`);
+                file = (await cr.json()).file_name || m.file;
+            }
+            data.model = { ...(data.model ?? {}), side: m.keepSide ?? (this.modelSide === "front" ? "front" : "back"), url: file };
             const res = await fetch(`${ENV.BASE_URL}/cards/${m.c.deckId}/${m.c.id}`, { method: "PUT", headers: this.headers(), body: JSON.stringify({ type: m.c.type, data }) });
             if (res.status === 401) throw new Error("401: you were logged out, log in again");
             if (!res.ok) throw new Error(`save failed (${res.status})`);
