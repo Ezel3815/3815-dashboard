@@ -77,6 +77,7 @@ const BG_PATHS = [undefined, `https://cdn.jsdelivr.net/npm/@imgly/background-rem
                     <select [(ngModel)]="models3dMode"><option value="anatomy">Anatomy decks only</option><option value="all">Every deck</option><option value="off">Off</option></select></label>
                 <label class="check"><input type="checkbox" [(ngModel)]="replacePhotos" [disabled]="models3dMode === 'off' && !opt3d" /> also on cards that already have a picture</label>
                 <label>Assign 3D models from ≥ <input type="number" min="40" max="100" [(ngModel)]="modelThreshold" [disabled]="models3dMode === 'off' && !opt3d" style="width:80px" /></label>
+                <label class="check"><input type="checkbox" [(ngModel)]="modelBones" [disabled]="models3dMode === 'off'" /> Show a muscle together with the bones it attaches to (server jobs)</label>
                 <label>Show the 3D model on
                     <select [(ngModel)]="modelSide" [disabled]="models3dMode === 'off' && !opt3d"><option value="front">Front (with the question)</option><option value="back">Back (with the answer)</option></select></label>
                 <label class="check"><input type="checkbox" [(ngModel)]="optBg" /> Remove picture background</label>
@@ -253,7 +254,7 @@ export class AutoPolishComponent {
     nodes: Node[] = []; nodeId: number | null = null; search = ""; picks: number[] = []; private lastTargets: number[] = [];
     done = new Set<number>();
     srcFile: File | null = null;
-    optQuality = true; optDups = true; optImages = true; models3dMode: 'anatomy' | 'all' | 'off' = 'anatomy'; replacePhotos = true; modelSide: 'front' | 'back' = 'back'; only3d = false; assumeAnatomy = false; modelThreshold = 65; optBg = true; threshold = 85; pictureThreshold = 70; deleteThreshold = 92;
+    optQuality = true; optDups = true; optImages = true; models3dMode: 'anatomy' | 'all' | 'off' = 'anatomy'; replacePhotos = true; modelBones = true; modelSide: 'front' | 'back' = 'back'; only3d = false; assumeAnatomy = false; modelThreshold = 65; optBg = true; threshold = 85; pictureThreshold = 70; deleteThreshold = 92;
     pictureMode: "smart" | "generous" | "all" = "generous"; sending = false; serverMsg = ""; serverBad = false;
     running = false; applying = false; applyTotal = 0; applyDone = 0; applyBad = 0; applyStep = ""; banner = ""; progress = ""; log: string[] = [];
     fixes: Fix[] = []; dups: Dup[] = []; rems: Rem[] = []; imgs: Img[] = []; models: Mod[] = []; noPicture: string[] = [];
@@ -491,7 +492,7 @@ ${JSON.stringify(part.map((c) => ({ id: c.id, q: plain(c.q).slice(0, 140), a: pl
     private async loadLibrary() {
         const res = await fetch(`${ENV.BASE_URL}/models3d`, { headers: this.headers() });
         if (!res.ok) throw new Error(`could not load the 3D library (${res.status})`);
-        this.library = (await res.json()) ?? [];
+        this.library = ((await res.json()) ?? []).filter((m: any) => m.category !== "Combined"); // muscle+bones files made by the server are not offered again
         this.say(`3D library: ${this.library.length} models`);
     }
 
@@ -577,7 +578,7 @@ ${JSON.stringify(part.map((c) => ({ id: c.id, q: c.q, a: c.a })))}`;
                 method: "POST", headers: this.headers(),
                 body: JSON.stringify({ title, deckIds: [...decks.keys()], config: {
                     threshold: this.threshold, deleteThreshold: this.deleteThreshold, pictureThreshold: this.pictureThreshold, cutout: this.optBg,
-                    optQuality: this.optQuality, optDups: this.optDups, optImages: this.optImages, pictureMode: this.pictureMode, models3dMode: this.models3dMode !== 'off' && this.assumeAnatomy ? 'all' : this.models3dMode, replacePhotos: this.replacePhotos, modelSide: this.modelSide, modelThreshold: this.modelThreshold,
+                    optQuality: this.optQuality, optDups: this.optDups, optImages: this.optImages, pictureMode: this.pictureMode, models3dMode: this.models3dMode !== 'off' && this.assumeAnatomy ? 'all' : this.models3dMode, replacePhotos: this.replacePhotos, modelSide: this.modelSide, modelBones: this.modelBones, modelThreshold: this.modelThreshold,
                 } }),
             });
             if (!res.ok) throw new Error(`could not create the job (${res.status})`);
