@@ -109,6 +109,8 @@
                     <button
                         mat-icon-button
                         *ngFor="let control of controls"
+                        [disabled]="control.disabled ? control.disabled(row) : false"
+                        [attr.title]="control.title ?? null"
                         (click)="control.action(row)"
                     >
                         <mat-icon
