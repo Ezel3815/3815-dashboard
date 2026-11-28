@@ -21,6 +21,7 @@
                 mat-flat-button
                 color="primary"
                 class="create-button"
+                *ngIf="!config.hideCreate"
                 (click)="config.onCreate()"
             >
                 {{ "CREATE" | translate }}
