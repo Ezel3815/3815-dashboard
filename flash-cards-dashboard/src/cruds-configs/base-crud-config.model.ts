@@ -25,4 +25,6 @@ export abstract class BaseCrudConfig {
     abstract onCreate: () => void;
     abstract extraButtons?: ControlButtonConfig[];
     bulkActions?: BulkAction[];
+    /** Hide the "Create" button (for lists that are filled elsewhere, e.g. the app). */
+    hideCreate?: boolean;
 }
