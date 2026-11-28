@@ -47,6 +47,7 @@ export class NavComponent {
         { path: "decks", title: "Decks" },
         { path: "subjects", title: "Subjects" },
         { path: "codes", title: "Codes" },
+        { path: "card-reports", title: "Card reports (from the app)" },
         { path: "models-library", title: "3D models library" },
         { path: "models-3d", title: "Assign 3D model to a card" },
         { path: "restore-images", title: "Restore images" },
