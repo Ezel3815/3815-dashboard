@@ -13,6 +13,7 @@ import { AuthGuard, LoggedInAuthGuard } from "./authGuard.service";
 import { UsersCrudConfig } from "../cruds-configs/users.crud-config";
 import { DecksCrudConfig } from "../cruds-configs/decks.crud-config";
 import { CodesCrudConfig } from "../cruds-configs/codes.crud-config";
+import { CardReportsCrudConfig } from "../cruds-configs/card-reports.crud-config";
 import { RestoreImagesComponent } from "../pages/restore-images/restore-images.component";
 import { AiCardImportComponent } from "../pages/ai-card-import/ai-card-import.component";
 import { AiCardEditComponent } from "../pages/ai-card-edit/ai-card-edit.component";
@@ -167,6 +168,17 @@ export const routes: Routes = [
             {
                 provide: BaseCrudConfig,
                 useClass: CodesCrudConfig,
+            },
+        ],
+    },
+    {
+        path: "card-reports",
+        component: CrudPageComponent,
+        canActivate: [AuthGuard],
+        providers: [
+            {
+                provide: BaseCrudConfig,
+                useClass: CardReportsCrudConfig,
             },
         ],
     },
