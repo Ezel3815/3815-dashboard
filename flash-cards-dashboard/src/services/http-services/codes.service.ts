@@ -39,10 +39,20 @@ export class CodesService {
         const decks = await new DecksService(this._httpClient).readAll();
         const ids = decks.map((d: any) => d.id);
         if (!ids.length) throw new Error("There are no decks to link.");
-        const finalCode = code.trim() || this.randomCode(10);
-        await firstValueFrom(
+        // The admin always chooses the code (the server needs 6-20 characters).
+        const finalCode = code.trim();
+        if (finalCode.length < 6 || finalCode.length > 20)
+            throw new Error("The code must be 6 to 20 characters.");
+        const created: any = await firstValueFrom(
             this.create({ code: finalCode, decks_ids: ids, max_uses: maxUses }),
         );
+        // An old backend silently ignores max_uses and makes a normal single-use code.
+        if (created?.max_uses !== maxUses) {
+            throw new Error(
+                "The server did not save the usage limit (it is running an old backend version). " +
+                    "Deploy the updated backend, then delete this code and create it again.",
+            );
+        }
         return { code: finalCode, decks: ids.length };
     }
 
