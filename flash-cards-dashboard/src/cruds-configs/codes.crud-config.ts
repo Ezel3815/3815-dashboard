@@ -132,8 +132,14 @@ export class CodesCrudConfig implements BaseCrudConfig {
     onCreateVip() {
         const form: Form = {
             code: {
-                title: "Code (leave empty to generate one)",
+                title: "Code (you choose it, 6-20 characters)",
                 type: FieldType.STRING,
+                validators: [
+                    Validators.required,
+                    Validators.minLength(6),
+                    Validators.maxLength(20),
+                    Validators.pattern(/^\S+$/), // no spaces
+                ],
             },
             max_uses: {
                 title: "Number of students who can use it",
@@ -165,11 +171,20 @@ export class CodesCrudConfig implements BaseCrudConfig {
                 try { await navigator.clipboard.writeText(r.code); } catch {}
                 ref.afterClosed().subscribe(() => window.location.reload());
             } catch (e: any) {
-                const msg = e?.error?.detail ?? e?.message ?? "Failed";
+                const msg =
+                    e?.error?.details ??
+                    e?.error?.detail ??
+                    e?.error?.message ??
+                    e?.message ??
+                    "Failed";
                 this.dialog.open(DialogConfirmationComponent, {
                     data: {
                         title: "Could not create the VIP code",
-                        description: typeof msg === "string" ? msg : JSON.stringify(msg),
+                        description: Array.isArray(msg)
+                            ? msg.join(" | ")
+                            : typeof msg === "string"
+                              ? msg
+                              : JSON.stringify(msg),
                     },
                 });
             }
